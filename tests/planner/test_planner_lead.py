@@ -72,11 +72,11 @@ def test_a_planner_beside_the_one_that_leads_serves_reads_at_once_and_takes_over
 
 
 @pytest.mark.overlapping
-def test_the_check_no_pass_runs_is_retired_as_the_planner_takes_over_and_never_while_the_old_one_leads(
+def test_the_checks_no_pass_runs_are_retired_as_the_planner_takes_over_and_never_while_the_old_one_leads(
     monkeypatch, conn
 ):
     """System health counts a missed run of every check it expects (health/scheduled.py). The planner that a deploy
-    replaces runs this one until it stops, and each run puts the check back."""
+    replaces runs these until it stops, and each run puts its check back."""
     monkeypatch.setattr(passes, "LEAD_ASK_SECONDS", 0.02)
     check, key = announced.CHECK, "check:planner:announced changes"
     asked: list[tuple[str, bool]] = []
@@ -100,8 +100,10 @@ def test_the_check_no_pass_runs_is_retired_as_the_planner_takes_over_and_never_w
             old.close()
             assert client.portal is not None
             client.portal.call(asyncio.wait_for, passes.leading(), 2)
-            assert asked == [(check.name, False)], "it is retired in the takeover, before this copy leads"
-            assert key not in expected() and key in scheduled.retired(conn)
+            assert asked == [(check.name, False), (scheduled.EVENTS_CHECK, False), (scheduled.EVENTS_CHECK, False)], (
+                "each is retired in the takeover, before this copy leads"
+            )
+            assert key not in expected() and key in scheduled.retired(conn, datetime.now(UTC))
     finally:
         if not old.closed:
             old.close()

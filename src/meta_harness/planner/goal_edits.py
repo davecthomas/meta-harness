@@ -211,7 +211,8 @@ def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..
         "/v1/goals/{goal_id}/change",
         openapi_extra=spoken.route(
             spoken.Unspoken(
-                "It previews a change from the Edit goal form's fields, and that page asks it as the form fills in."
+                "It previews a change from the Edit goal form's fields, and that page asks it as the form fills in.",
+                never=spoken.Never.FORM,
             )
         ),
     )

@@ -30,7 +30,6 @@ NOT_MOVED: set[str] = set()
 # timer, since neither sends Muxxy an event: the label watch is one, and a goal that watches a label depends on it.
 # Take out a pass only once an event says each change it acts on.
 ON_A_TIMER = {
-    "events/following.py: CHECK_NAME",
     "events/following.py: passes.FOLLOWING",
     "health/service.py: health changes",
     "health/service.py: health decisions",
@@ -56,7 +55,6 @@ ON_A_TIMER = {
     "planner/service.py: sweep",
     "planner/service.py: tracker sign-in check",
     "planner/service.py: vm_size_plan.NAME",
-    "problems.py: problem reports",
     "run_service/worker.py: run-folders",
     "scheduler/service.py: admission",
     "scheduler/service.py: server look",

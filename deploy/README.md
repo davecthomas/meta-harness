@@ -102,8 +102,10 @@ or sink settings.
 Each minute the planner writes `custom.googleapis.com/muxxy/health` with
 its VM account. The `indicator` label names `pass_age_seconds`,
 `reader_age_seconds` or `delivery_ok`. A negative age means unknown.
-Monitoring checks the pass and event delivery independently of the event
-stream. It sees no individual problems or trial decisions.
+`delivery_ok` is 1 while the planner hears the event service, which sends a
+line every 5 seconds. It is 0 once the planner has heard nothing for 30
+seconds. The planner writes all three without the event service. Monitoring
+sees no individual problems or trial decisions.
 
 Monitoring watches for missing reports after the first pass sample. If
 the planner never reports, the watch starts six to seven hours after the
@@ -125,8 +127,8 @@ sysadmins. Get approval for the interruptions. Leave production running.
 4. Keep the event service down and stop the planner. After five minutes
    without reports, check for a separate email from Cloud Monitoring.
    Allow time for evaluation and email delivery.
-5. Restore both services. Confirm the reports resume, the event comes back
-   and the incidents close. Record the times and incident IDs. Block the
+5. Restore both services. Confirm the reports resume, `delivery_ok` returns
+   to 1 and the incidents close. Record the times and incident IDs. Block the
    switch if any check fails or a recipient misses an alert.
 
 ## Servers that hold only task sandboxes

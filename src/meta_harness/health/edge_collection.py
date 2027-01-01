@@ -131,9 +131,9 @@ def _save(rows: list[dict[str, Any]], now: datetime) -> None:
         windows = edge_minutes.windows(conn, now - WEEK)
         edge_minutes.revise(conn, floor(now), previous, windows)
         boundary = _boundary(conn, now, last)
-        edge_minutes.queue(conn, "health_edge_coverage", boundary, now.isoformat())
+        # This good read ends an earlier failure.
         conn.execute(
-            "UPDATE planner.health_edge_cursor SET checked = %s, windows = %s, boundary = %s",
+            "UPDATE planner.health_edge_cursor SET checked = %s, windows = %s, boundary = %s, failed_at = NULL",
             (now, Jsonb(windows), Jsonb(boundary)),
         )
 
@@ -146,25 +146,7 @@ def _failed(now: datetime, excluded: bool) -> None:
             conn.execute("UPDATE planner.health_edge_probe SET observation = NULL WHERE slot = %s", (_slot(now),))
 
 
-def _deliver(events: Any) -> None:
-    """Send each revision before its boundary. No database transaction waits on the event service."""
-    while True:
-        with db.session() as conn:
-            batch = conn.execute("SELECT id, event FROM planner.health_edge_pending ORDER BY id LIMIT 100").fetchall()
-        if not batch:
-            return
-        positions = events.append([event for _, event in batch])
-        if not isinstance(positions, list) or len(positions) != len(batch):
-            raise errors.OutsideError("The event service did not confirm every edge record.")
-        with db.session() as conn:
-            conn.execute("DELETE FROM planner.health_edge_pending WHERE id = ANY(%s)", ([i for i, _ in batch],))
-            conn.execute(
-                "UPDATE planner.health_edge_cursor SET failed_at = NULL WHERE failed_at < checked "
-                "AND NOT EXISTS (SELECT FROM planner.health_edge_pending)"
-            )
-
-
-async def collect(events: Any) -> None:
+async def collect() -> None:
     """Run once per minute in the planner, even when no one uses the edge."""
     if not environment.MH_PROJECT().strip():
         return  # Local stacks have no Cloud Run edge.
@@ -179,7 +161,6 @@ async def collect(events: Any) -> None:
             # A rejected filter or credential can appear in the response body.
             raise errors.OutsideError(f"Google Cloud refused the request for edge logs ({error.status}).") from None
         await asyncio.to_thread(_save, rows, now)
-        await asyncio.to_thread(_deliver, events)
     except Exception as error:
         await asyncio.to_thread(_failed, now, isinstance(error, edge_logs.Excluded))
         raise
@@ -187,19 +168,16 @@ async def collect(events: Any) -> None:
 
 def _state(conn: psycopg.Connection, now: datetime) -> tuple[dict[str, Any], list[list[str]], bool | None]:
     row = conn.execute(
-        """SELECT started, checked, failed_at, boundary, windows, EXISTS (SELECT FROM planner.health_edge_pending)
-           FROM planner.health_edge_cursor"""
+        "SELECT started, checked, failed_at, boundary, windows FROM planner.health_edge_cursor"
     ).fetchone()
     if not row:
         return {}, [], None
-    started, checked, failed, boundary, windows, pending = row
+    started, checked, failed, boundary, windows = row
     if not boundary:
         return {}, [], False if failed or now >= started + ALLOWANCE else None
-    # The decision pass can run between saving a complete measurement and its first acknowledgement.
-    # A delivery still in progress is not a gap. After a failed delivery, wait for the queue to drain.
     invalid = (
         checked > now
-        or (failed and (failed >= checked or pending))
+        or failed
         or now >= datetime.fromisoformat(boundary["valid_until"])
         or windows != edge_minutes.windows(conn, checked - WEEK)
     )
@@ -212,14 +190,13 @@ def coverage(conn: psycopg.Connection, now: datetime) -> bool | None:
 
 
 def reconciled(conn: psycopg.Connection, now: datetime) -> dict[str, Any] | None:
-    """A switch needs a published boundary that the retained probe receipts still support."""
+    """A switch needs a boundary that the retained probe receipts still support."""
     boundary, _, complete = _state(conn, now)
     if complete is not True:
         return None
     checked = datetime.fromisoformat(boundary["checked"])
     ready = conn.execute(
-        "SELECT FROM planner.health_edge_cursor WHERE checked = %s "
-        "AND NOT EXISTS (SELECT FROM planner.health_edge_pending) AND EXISTS (SELECT FROM planner.health_edge_probe)",
+        "SELECT FROM planner.health_edge_cursor WHERE checked = %s AND EXISTS (SELECT FROM planner.health_edge_probe)",
         (checked,),
     ).fetchone()
     if ready is None or _boundary(conn, checked, boundary) != boundary:

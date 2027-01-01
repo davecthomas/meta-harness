@@ -8,9 +8,11 @@
     ],
     "tasks": [
       {"id": "t-button", "goal_id": "g-export", "title": "Add the button", "status": "closed", "priority": 0, "pr_url": "https://github.com/acme/web/pull/2", "status_changed_at": "2026-12-07T22:57:00+00:00"},
-      {"id": "t-cache", "goal_id": "g-build", "title": "Add a cache", "status": "running", "priority": 9, "pr_url": "https://github.com/acme/web/pull/1", "status_changed_at": "2026-12-06T11:00:00+00:00"}
+      {"id": "t-cache", "goal_id": "g-build", "title": "Add a cache", "status": "running", "priority": 9, "pr_url": "https://github.com/acme/web/pull/1", "status_changed_at": "2026-12-06T11:00:00+00:00"},
+      {"id": "t-header", "goal_id": "g-guide", "title": "Fix the header", "status": "closed", "priority": 0, "pr_url": "https://github.com/acme/web/pull/3", "status_changed_at": "2026-12-02T13:00:00+00:00"}
     ],
     "events": [
+      {"type": "merge_checks", "task": "t-header", "at": "2026-12-02T12:50:00+00:00", "payload": {"merge_sha": "m0", "state": "passed", "deploy_check": "Deploy", "live": true}},
       {"type": "plan_saved", "at": "2026-12-03T11:00:00+00:00", "payload": {"goal_id": "g-export", "version": 1, "source": "planned", "drafts": 2}},
       {"type": "plan_approved", "at": "2026-12-04T10:00:00+00:00", "payload": {"goal_id": "g-export", "version": 1, "issues": []}},
       {"type": "plan_saved", "at": "2026-12-05T09:00:00+00:00", "payload": {"goal_id": "g-build", "version": 1, "source": "planned", "drafts": 1}},
@@ -24,6 +26,18 @@
       {"type": "pull_request_merged", "task": "t-button", "at": "2026-12-07T22:00:00+00:00", "payload": {"pr_url": "https://github.com/acme/web/pull/2", "repo": "acme/web", "head_sha": "b2"}},
       {"type": "merge_checks", "task": "t-button", "at": "2026-12-07T22:50:00+00:00", "payload": {"merge_sha": "m1", "state": "failed", "failed": ["Deploy"]}},
       {"type": "task_status_changed", "task": "t-button", "at": "2026-12-07T22:57:00+00:00", "payload": {"from": "running", "to": "closed"}}
+    ],
+    "issues": [
+      {"ref": "jira:VL-button", "goal_id": "g-export", "task_id": "t-button", "title": "Add an Export button", "state": "closed", "last_seen_at": "2026-12-07T22:58:00+00:00"},
+      {"ref": "jira:VL-docs", "goal_id": "g-export", "task_id": null, "title": "Say how to export", "state": "closed", "last_seen_at": "2026-12-04T09:00:00+00:00"}
+    ],
+    "reviews": [
+      {"of": "document", "goal_id": "g-export", "version": "v1", "round": 1, "problems": 2, "at": "2026-12-03T10:30:00+00:00"},
+      {"of": "plan", "goal_id": "g-export", "version": 1, "round": 1, "problems": 1, "at": "2026-12-03T11:30:00+00:00"}
+    ],
+    "updates": [
+      {"goal_id": "g-export", "number": 1, "headline": "The plan is ready.", "at": "2026-12-03T12:00:00+00:00"},
+      {"goal_id": "g-export", "number": 2, "headline": "The Export button is built.", "at": "2026-12-07T23:00:00+00:00"}
     ]
   },
   "questions": [
@@ -40,6 +54,11 @@
     {"question": "How did the last run go?", "tool": "look", "input": {"kind": "run"}, "fact": {"things.0.says": "It finished the work."}},
     {"question": "What was the last pull request to merge?", "tool": "look", "input": {"kind": "pull_request", "which": "merged"}, "fact": {"things.0.says": "PR acme/web#2 merged."}},
     {"question": "Tell me about the most recent CI checks", "tool": "look", "input": {"kind": "checks"}, "fact": {"things.0.says": "Checks failed on the default branch: Deploy."}},
-    {"question": "What was the most recent review?", "tool": "look", "input": {"kind": "review"}, "fact": {"things.0.name": "Review 2 of Add the button"}}
+    {"question": "What was the most recent review?", "tool": "look", "input": {"kind": "review"}, "fact": {"things.0.name": "Review 2 of Add the button"}},
+    {"question": "Which issue changed last?", "tool": "look", "input": {"kind": "issue"}, "fact": {"things.0.says": "Done", "things.0.goal": "Export button"}},
+    {"question": "What did the last plan review say?", "tool": "look", "input": {"kind": "plan_review"}, "fact": {"things.0.says": "The plan review found 1 problem: 0 fixed, 1 open."}},
+    {"question": "What did the review of the document for Export button find?", "tool": "look", "input": {"kind": "document_review", "of": "Export button"}, "fact": {"things.0.says": "The review found 2 problems: 2 that block, 0 suggestions, 0 fixed."}},
+    {"question": "What does the newest update on Export button say?", "tool": "look", "input": {"kind": "update", "of": "Export button"}, "fact": {"things.0.says": "The Export button is built."}},
+    {"question": "What went live last?", "tool": "look", "input": {"kind": "deploy"}, "fact": {"things.0.name": "Fix the header", "things.0.says": "Its pull request merged and went live in acme/web."}}
   ]
 }

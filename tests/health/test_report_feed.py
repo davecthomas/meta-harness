@@ -1,4 +1,4 @@
-"""Only an unbroken chain of process receipts can show a quiet service."""
+"""What the planner has read of the event log says how far each service is known to be quiet."""
 
 import logging
 from datetime import UTC, datetime, timedelta
@@ -26,14 +26,13 @@ END = NOW - reading.SETTLED
 MINUTE = timedelta(minutes=1)
 START = END - MINUTE
 PROCESS = str(UUID(int=500))
-SECOND = str(UUID(int=501))
 SIGNATURE = "a" * 24
 
 
 @pytest.fixture(autouse=True)
 def fresh(conn: psycopg.Connection) -> None:
     migrations.apply(conn)
-    conn.execute("TRUNCATE planner.health_report, planner.health_report_interval, planner.health_deploy")
+    conn.execute("TRUNCATE planner.health_report, planner.health_deploy")
     conn.execute(
         "UPDATE planner.health_report_reader SET position = 0, revisit = 0, checked_at = NULL, caught_up = false"
     )
@@ -44,34 +43,8 @@ class Events:
         self.rows = list(rows)
 
     def read(self, after: int, limit: int, *, event_type: str, since: str) -> dict[str, Any]:
-        assert set(event_type.split(",")) == {problem.EVENT, problem.INTERVAL}
+        assert event_type == problem.EVENT
         return {"events": [r for r in self.rows if r["position"] > after and r["time_utc"] >= since][:limit]}
-
-
-def interval(
-    position: int,
-    since: datetime = START,
-    through: datetime = END,
-    source: str = "planner",
-    **fields: Any,
-) -> dict[str, Any]:
-    return {
-        "event_type": problem.INTERVAL,
-        "schema_version": 1,
-        "source": source,
-        "position": position,
-        "time_utc": through.isoformat(),
-        "payload": {
-            "source_id": source,
-            "process_id": PROCESS,
-            "since": since.isoformat(),
-            "through": through.isoformat(),
-            "observations": [],
-            "incomplete": False,
-            "stopped": False,
-            **fields,
-        },
-    }
 
 
 def report(position: int, at: datetime = END, source: str = "planner", **fields: Any) -> dict[str, Any]:
@@ -103,7 +76,7 @@ def report(position: int, at: datetime = END, source: str = "planner", **fields:
     }
 
 
-async def test_idle_coverage_and_expiry_need_no_new_event(
+async def test_quiet_services_are_covered_by_the_read_alone_until_it_is_too_old(
     conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class Clock(datetime):
@@ -111,110 +84,43 @@ async def test_idle_coverage_and_expiry_need_no_new_event(
         def now(cls, tz: Any = None) -> datetime:
             return NOW
 
+    assert not any(span.complete for span in feed.coverage(conn, NOW).values()), "nothing is read yet"
     monkeypatch.setattr(feed, "datetime", Clock)
-    await feed.collect(Events(interval(1), interval(2, END, NOW)))
+    await feed.collect(Events())
     found = feed.coverage(conn, NOW)
-    assert found["planner"].complete and found["planner"].since == START and found["planner"].end == END
-    assert not found["tasks"].complete and not found["scheduler"].complete and not found["worker"].complete
-    assert feed.coverage(conn, END + 5 * MINUTE)["planner"].complete
-    assert not feed.coverage(conn, END + 5 * MINUTE + timedelta.resolution)["planner"].complete
+    assert found.keys() == {"planner", "tasks", "scheduler", "worker"}
+    [span] = set(found.values())
+    # A service may hold a record for a minute, and the newest minute of the log has not settled.
+    assert span.complete and span.end == NOW - 2 * MINUTE and span.since == span.end - store.WEEK
+    assert span.checked_at == NOW
+    assert feed.coverage(conn, NOW + feed.LAG - timedelta.resolution)["worker"].complete
+    assert not feed.coverage(conn, NOW + feed.LAG)["worker"].complete
     assert feed.reports(conn, NOW) == []
 
 
-def test_a_late_lower_position_restores_only_its_own_receipt(conn: psycopg.Connection) -> None:
-    wanted = str(UUID(int=1))
-    events = Events(interval(2, observations=[wanted]), interval(3, source="tasks", observations=[wanted]))
+def test_a_report_that_commits_late_at_a_lower_position_is_still_read(conn: psycopg.Connection) -> None:
+    events = Events(report(2, source="tasks"))
     feed._collect(events, NOW)
-    assert not feed.coverage(conn, NOW)["planner"].complete
     events.rows.insert(0, report(1))
     feed._collect(events, NOW)
-    found = feed.coverage(conn, NOW)
-    assert found["planner"].complete and not found["tasks"].complete
-    assert feed.reports(conn, NOW) == [
-        feed.Report(f"planner:{SIGNATURE}", SIGNATURE, "planner", "defect", END, None, None)
-    ]
+    assert {kept.source for kept in feed.reports(conn, NOW)} == {"planner", "tasks"}
 
 
 @pytest.mark.parametrize(
     "bad",
     [
-        {**interval(1), "schema_version": 2},
         {**report(1), "schema_version": 8},
-        interval(1, incomplete=True),
-        interval(1, source_id="scheduler"),
         report(1, count=True),
         report(1, service="tasks"),
         report(1, last_at=NOW.isoformat()),
     ],
 )
-def test_a_bad_event_breaks_only_its_source(conn: psycopg.Connection, bad: dict[str, Any]) -> None:
-    feed._collect(Events(bad, interval(2), interval(3, source="tasks")), NOW)
-    found = feed.coverage(conn, NOW)
-    assert not found["planner"].complete and found["tasks"].complete
-    assert not feed.reports(conn, NOW)
-
-
-def test_a_new_copy_cannot_cover_a_dead_one_until_its_final_receipt_arrives(conn: psycopg.Connection) -> None:
-    before = START - 6 * MINUTE
-    events = Events(interval(1, before - MINUTE, before), interval(3, before, END, process_id=SECOND))
-    feed._collect(events, NOW)
-    stale = feed.coverage(conn, NOW)["planner"]
-    assert stale.end == before and not stale.complete
-    events.rows.insert(1, interval(2, before, START, stopped=True))
-    feed._collect(events, NOW)
-    joined = feed.coverage(conn, NOW)["planner"]
-    assert joined.complete and joined.since == before - MINUTE and joined.end == END
-
-
-def test_a_hole_resets_covered_time_until_replayed_even_when_a_copy_is_healthy(conn: psycopg.Connection) -> None:
-    before = START - 2 * MINUTE
-    events = Events(interval(1, before, before + MINUTE), interval(3), interval(4, before, END, process_id=SECOND))
-    feed._collect(events, NOW)
-    assert feed.coverage(conn, NOW)["planner"].since == START
-    events.rows.insert(1, interval(2, before + MINUTE, START))
-    feed._collect(events, NOW)
-    assert feed.coverage(conn, NOW)["planner"].since == before
-
-
-@pytest.mark.parametrize("sent", [END - timedelta(seconds=1), END + timedelta(seconds=1)])
-def test_expiring_one_side_of_a_match_does_not_create_a_gap(conn: psycopg.Connection, sent: datetime) -> None:
-    events = Events(
-        {**report(1, START), "time_utc": sent.isoformat()},
-        {**interval(2, observations=[str(UUID(int=1))]), "time_utc": max(sent, END).isoformat()},
-    )
-    feed._collect(events, NOW + MINUTE)
-    floor = min(sent, END)
-    later = floor + store.WEEK
-    events.rows.append(interval(3, END, later - reading.SETTLED))
-    feed._collect(events, later)
-    span = feed.coverage(conn, later)["planner"]
-    assert span.complete and span.since == floor
-
-
-def test_a_missing_receipt_on_the_oldest_retained_interval_still_breaks_coverage(conn: psycopg.Connection) -> None:
-    floor = NOW - store.WEEK
-    after = floor + timedelta.resolution
-    events = Events(interval(1, floor - MINUTE, after, observations=[str(UUID(int=2))]), interval(3, after, END))
-    feed._collect(events, NOW)
-    assert feed.coverage(conn, NOW)["planner"].since == after
-
-
-def test_a_restart_straddling_the_retention_floor_is_not_a_hole(conn: psycopg.Connection) -> None:
-    floor = NOW - store.WEEK
-    feed._collect(Events(interval(1, floor + MINUTE, END)), NOW)
-    conn.execute(
-        "INSERT INTO planner.health_deploy (deploy_id, commit, started_at, ended_at) VALUES ('restart', 'abc', %s, %s)",
-        (floor - MINUTE, floor),
-    )
-    assert feed.coverage(conn, NOW)["planner"].since == floor
-
-
-def test_a_gap_and_recovery_in_one_collection_keep_only_the_new_coverage(conn: psycopg.Connection) -> None:
-    restart = END + MINUTE / 2
-    events = Events(interval(1), interval(2, END, restart, incomplete=True), interval(3, restart, NOW))
-    feed._collect(events, NOW + MINUTE)
-    coverage = feed.coverage(conn, NOW + MINUTE)["planner"]
-    assert coverage.complete and coverage.since == restart
+def test_an_event_that_is_no_report_this_version_knows_counts_as_none(
+    conn: psycopg.Connection, bad: dict[str, Any]
+) -> None:
+    feed._collect(Events(bad), NOW)
+    assert feed.reports(conn, NOW) == []
+    assert feed.coverage(conn, NOW)["planner"].complete
 
 
 def test_a_failed_read_revokes_coverage_until_the_next_complete_read(conn: psycopg.Connection) -> None:
@@ -222,7 +128,7 @@ def test_a_failed_read_revokes_coverage_until_the_next_complete_read(conn: psyco
         def read(self, *args: Any, **kwargs: Any) -> None:
             raise ConnectionError
 
-    events = Events(interval(1))
+    events = Events()
     feed._collect(events, NOW)
     with pytest.raises(ConnectionError):
         feed._collect(Down(), NOW)
@@ -236,22 +142,13 @@ def test_a_full_page_proves_nothing_until_the_reader_catches_up(
 ) -> None:
     monkeypatch.setattr(store, "PAGE", 1)
     monkeypatch.setattr(store, "PAGES", 1)
-    events = Events(interval(1, observations=[str(UUID(int=2))]), report(2))
+    events = Events(report(1), report(2))
     feed._collect(events, NOW)
     assert not feed.coverage(conn, NOW)["planner"].complete
     feed._collect(events, NOW)
     feed._collect(events, NOW)
     assert feed.coverage(conn, NOW)["planner"].complete
-    assert len(feed.reports(conn, NOW)) == 1
-
-
-def test_a_quiet_receipt_cannot_hide_a_batch_missing_from_the_list(conn: psycopg.Connection) -> None:
-    events = Events(report(1), interval(2))
-    feed._collect(events, NOW)
-    assert not feed.coverage(conn, NOW)["planner"].complete
-    events.rows.append(interval(3, END, NOW, observations=[str(UUID(int=1))]))
-    feed._collect(events, NOW + MINUTE)
-    assert feed.coverage(conn, NOW + MINUTE)["planner"].complete
+    assert len(feed.reports(conn, NOW)) == 2
 
 
 def test_pages_from_a_failed_read_do_not_advance_the_snapshot(
@@ -275,7 +172,7 @@ def test_a_held_batch_names_no_operations_and_never_moves_to_delivery_time(conn:
     last = END - timedelta(days=3)
     named = ["t-111111111111", "g-222222222222"]
     batch = report(1, last, count=100, first_at=(last - MINUTE).isoformat(), named=named, earlier_named=named)
-    events = Events(batch, {**batch, "position": 2}, interval(3, observations=[str(UUID(int=1))]))
+    events = Events(batch, {**batch, "position": 2})
     feed._collect(events, NOW)
     feed._collect(events, NOW + MINUTE)
     [kept] = feed.reports(conn, NOW)
@@ -288,7 +185,6 @@ def test_a_held_batch_names_no_operations_and_never_moves_to_delivery_time(conn:
     assert feed.reports(conn, last + store.WEEK) == []
     feed._collect(events, NOW + store.WEEK)
     assert conn.execute("SELECT count(*) FROM planner.health_report").fetchone() == (0,)
-    assert conn.execute("SELECT count(*) FROM planner.health_report_interval").fetchone() == (0,)
 
 
 @pytest.mark.parametrize("source", ["planner", "tasks", "scheduler"])
@@ -360,11 +256,10 @@ def test_an_invalid_operation_list_cannot_prove_independent_failures(conn: psyco
     assert kept.operation is None
 
 
-def test_console_errors_do_not_require_a_continuous_service_heartbeat(conn: psycopg.Connection) -> None:
-    feed._collect(Events(report(1, source="console"), interval(2)), NOW)
+def test_console_errors_are_kept_but_its_coverage_comes_from_the_request_log(conn: psycopg.Connection) -> None:
+    feed._collect(Events(report(1, source="console")), NOW)
     [kept] = feed.reports(conn, NOW)
     assert kept.key == f"console:{SIGNATURE}"
-    assert feed.coverage(conn, NOW)["planner"].complete
     assert "console" not in feed.coverage(conn, NOW)
 
 
@@ -417,26 +312,11 @@ def test_a_late_deploy_excludes_noise_but_not_loss_or_separately_timed_failures(
         report(1),
         report(2, path=event_checks.LOSS),
         report(3, count=4, first_at=before.isoformat()),
-        interval(4, before, START, stopped=True),
-        interval(
-            5,
-            START + timedelta(seconds=20),
-            END,
-            process_id=SECOND,
-            observations=[
-                str(UUID(int=1)),
-                str(UUID(int=2)),
-                str(UUID(int=3)),
-                str(UUID(int=6)),
-            ],
-        ),
         report(6, mark="setup", fix_at="github_app:actions=read"),
     )
     feed._collect(events, NOW)
-    assert feed.coverage(conn, NOW)["planner"].since > START
     conn.execute(
         "INSERT INTO planner.health_deploy (deploy_id, commit, started_at) VALUES ('restart', 'abc', %s)", (START,)
     )
-    assert feed.coverage(conn, NOW)["planner"].since == before
     first, loss, setup = feed.reports(conn, NOW)
     assert first.at == before and loss.at == END and setup.kind == "setup"

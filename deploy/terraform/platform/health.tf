@@ -61,7 +61,7 @@ locals {
     for gauge in local.health_gauge : "absent_over_time(${gauge}[5m])"
   ])
   health_pass = "last_over_time(${local.health_gauge.pass_age_seconds}[5m])"
-  # A new planner may report before the first pass and event check finish.
+  # A new planner may report before its first pass finishes.
   health_started = "present_over_time(${local.health_gauge.pass_age_seconds}[8h] offset 2m)"
   health_alerts = {
     reports = {
@@ -77,7 +77,7 @@ locals {
     }
     delivery = {
       title = "Muxxy could not confirm event delivery"
-      help  = "Check the event service and the planner's event connection. Confirm that a new test event comes back."
+      help  = "The planner has not heard from the event service for 30 seconds. Check that the event service runs, then read its log and the planner's log."
       query = "last_over_time(${local.health_gauge.delivery_ok}[5m]) == 0 and on() ${local.health_started}"
     }
   }

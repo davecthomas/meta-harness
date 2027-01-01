@@ -228,7 +228,9 @@ def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
     @app.get(
         "/v1/admin/pages",
         openapi_extra=spoken.route(
-            spoken.Unspoken("A sysadmin reads the pages' text on the Public pages page in the admin area.")
+            spoken.Unspoken(
+                "It returns the whole text of the privacy page and the terms page.", never=spoken.Never.TOO_LONG
+            )
         ),
     )
     def read(who: str = Depends(operator)) -> dict:
@@ -294,7 +296,8 @@ def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
         "/v1/pages/{name}",
         openapi_extra=spoken.route(
             spoken.Unspoken(
-                "A conversation needs a signed-in person and visitors read these pages signed out, so they open the page from the edge."
+                "It returns the whole privacy page or terms page, which the edge serves to anyone.",
+                never=spoken.Never.TOO_LONG,
             )
         ),
     )

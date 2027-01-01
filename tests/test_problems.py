@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -133,8 +134,18 @@ class Log:
     def sent(self) -> list[dict]:
         return [e["payload"] for e in self.events if e["event_type"] == problems.EVENT]
 
-    def intervals(self) -> list[dict]:
-        return [e["payload"] for e in self.events if e["event_type"] == problem.INTERVAL]
+
+@pytest.fixture
+def timers(monkeypatch: pytest.MonkeyPatch) -> list[Mock]:
+    """The timers started, in place of real ones: `seconds` is when each is due, and `turn` what it then does."""
+    started: list[Mock] = []
+
+    def timer(seconds: float, turn: Mock) -> Mock:
+        started.append(Mock(seconds=seconds, turn=turn))
+        return started[-1]
+
+    monkeypatch.setattr(problems.threading, "Timer", timer)
+    return started
 
 
 def _restarted(log: Log, clock: list[float], wall: list[float], service: str = "planner") -> problems.Reporter:
@@ -143,7 +154,7 @@ def _restarted(log: Log, clock: list[float], wall: list[float], service: str = "
     )
 
 
-def test_edge_repeats_flush_on_the_next_minute_without_a_timer() -> None:
+def test_edge_repeats_flush_on_the_next_minute_without_a_timer(timers: list[Mock]) -> None:
     clock, wall = [0.0], [1_000_000.0]
     log = Log(wall)
     reporter = _restarted(log, clock, wall, "console")
@@ -160,6 +171,7 @@ def test_edge_repeats_flush_on_the_next_minute_without_a_timer() -> None:
     earlier, later = log.events[1]["tags"]["health_operations"]
     assert earlier[0] == log.sent()[1]["first_at"] and later[0] == log.sent()[1]["last_at"]
     assert earlier[1] != later[1]
+    assert timers == []
 
 
 def test_one_log_call_keeps_separate_batches_for_two_dependencies() -> None:
@@ -261,8 +273,8 @@ def test_a_reporter_whose_event_read_fails_starts_empty_and_still_sends():
 
 
 @pytest.mark.parametrize("lead", [False, True])
-async def test_each_scheduler_copy_reports_pending_records_every_minute(
-    monkeypatch: pytest.MonkeyPatch, lead: bool
+async def test_each_scheduler_copy_sends_a_held_repeat_within_a_minute_and_then_runs_no_timer(
+    monkeypatch: pytest.MonkeyPatch, timers: list[Mock], lead: bool
 ) -> None:
     from meta_harness.scheduler.service import create_app
 
@@ -271,48 +283,61 @@ async def test_each_scheduler_copy_reports_pending_records_every_minute(
     reporter = _restarted(log, clock, wall, "scheduler")
     monkeypatch.setattr(fallback, "_resend", None)
     monkeypatch.setattr(logging.getLogger(), "handlers", [reporter])
-    every = Mock(return_value=None)
-    monkeypatch.setattr(passes, "every", every)
     monkeypatch.setattr(passes, "_bids", AsyncMock())
     app = create_app(Mock(), interval=0, operator_keys={}, service_keys={}, lead=lead)
     cli._served(app)
     async with app.router.lifespan_context(app):
-        every.assert_called_once()
-        name, seconds, turn = every.call_args.args
-        assert (name, seconds) == ("problem reports", 60)
-        assert every.call_args.kwargs["everywhere"] and every.call_args.kwargs["why"]
         reporter.emit(_record(logging.ERROR, "failed %s", "first"))
-        clock[0], wall[0] = 15, 1_000_015
-        reporter.emit(_record(logging.ERROR, "failed %s", "second"))
-        clock[0], wall[0] = 60, 1_000_060
-        await turn()
-        await turn()
+        assert timers == [], "nothing is held"
+        for seconds in (15, 20):
+            clock[0], wall[0] = seconds, 1_000_000 + seconds
+            reporter.emit(_record(logging.ERROR, "failed %s", "again"))
+        reporter.emit(_record(logging.ERROR, "another failed %s", "first"))
+        reporter.emit(_record(logging.ERROR, "another failed %s", "again"))
+        [timer] = timers
+        assert timer.seconds == problems.REPORT_SECONDS == 60
+        timer.start.assert_called_once_with()
+        timer.turn()
         [settings] = log.read(event_type="settings_checked")["events"]
         assert settings["payload"] == fallback.checked("scheduler")
-        assert [p["count"] for p in log.sent()] == [1, 1]
-        assert log.sent()[1]["last_at"] == datetime.fromtimestamp(1_000_015, UTC).isoformat()
-        assert log.flushed == 0
+        assert [p["count"] for p in log.sent()] == [1, 1, 2, 1]
+        assert log.sent()[2]["last_at"] == datetime.fromtimestamp(1_000_020, UTC).isoformat()
+        assert len(timers) == 1 and log.flushed == 0
         clock[0], wall[0] = 3600, 1_003_600
         reporter.emit(_record(logging.ERROR, "failed %s", "third"))
-        assert [p["count"] for p in log.sent()] == [1, 1, 1], "the timer did not extend the hourly hold"
+        assert [p["count"] for p in log.sent()] == [1, 1, 2, 1, 1], "the timer did not extend the hourly hold"
         reporter.emit(_record(logging.ERROR, "failed %s", "held at stop"))
+        assert len(timers) == 2, "the next record held starts the next timer"
+    timers[1].cancel.assert_called_once_with()
     assert log.sent()[-1]["message"] == "failed held at stop"
     assert reporter not in logging.getLogger().handlers
     assert log.flushed == 1
     reporter.close()
-    assert len(log.sent()) == 4 and log.flushed == 1
-    started, busy, idle, stopped = log.intervals()
-    assert started["observations"] == idle["observations"] == []
-    assert busy["since"] == started["through"] and busy["through"] == idle["since"]
-    assert set(busy["observations"]) == {log.sent()[0]["observation_id"], log.sent()[1]["observation_id"]}
-    assert stopped["stopped"] and not stopped["incomplete"]
-    assert stopped["process_id"] == started["process_id"]
-    assert set(stopped["observations"]) == {log.sent()[2]["observation_id"], log.sent()[3]["observation_id"]}
-    store.validate(store.NewEvent(uuid.uuid4(), problem.INTERVAL, 1, datetime.now(UTC), "scheduler", payload=busy))
+    assert len(log.sent()) == 6 and log.flushed == 1
 
 
-async def test_a_running_service_sends_its_settings_once_however_long_it_runs_and_again_for_a_change(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_record_held_in_another_thread_is_sent_by_a_real_timer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(problems, "REPORT_SECONDS", 0.01)
+    sent: list[dict] = []
+    held = threading.Event()
+
+    def emit(kind: str, payload: dict, **fields: object) -> None:
+        sent.append(payload)
+        if len(sent) == 2:
+            held.set()
+
+    reporter = problems.Reporter("worker", emit)
+    for goal in ("g-1", "g-2"):
+        thread = threading.Thread(target=reporter.handle, args=(_record(logging.ERROR, "could not read %s", goal),))
+        thread.start()
+        thread.join()
+    assert held.wait(10)
+    assert [p["message"] for p in sent] == ["could not read g-1", "could not read g-2"]
+    reporter.close()
+
+
+async def test_a_service_that_logs_nothing_sends_only_its_settings_as_it_starts_and_for_a_change(
+    monkeypatch: pytest.MonkeyPatch, timers: list[Mock]
 ) -> None:
     from meta_harness.tasks import service
 
@@ -321,25 +346,19 @@ async def test_a_running_service_sends_its_settings_once_however_long_it_runs_an
     reporter = _restarted(log, [0.0], wall, "tasks")
     monkeypatch.setattr(logging.getLogger(), "handlers", [reporter])
     monkeypatch.setattr(fallback, "_resend", None)
-    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "DEFAULTED", {"MH_WAIT": {"setting": "MH_WAIT", "fix": "positive"}})
     monkeypatch.setattr(service.db, "pool", Mock())
     every = Mock(return_value=None)
     monkeypatch.setattr(passes, "every", every)
-    fallback.defaulted("MH_WAIT", "-1", 1, "positive")
     app = service.create_app(Mock(), caller_keys={"key": "caller"}, service_keys={})
     cli._served(app)
     async with app.router.lifespan_context(app):
-        name, seconds, turn = every.call_args.args
-        assert (name, seconds) == ("problem reports", 60)
-        for seconds in (60, 300, 86400):
-            wall[0] += seconds
-            await turn()
-        [started] = log.read(event_type="settings_checked")["events"]
-        assert started["payload"] == fallback.checked("tasks")
-        assert [entry["setting"] for entry in started["payload"]["defaulted"]] == ["MH_WAIT"]
+        wall[0] += 86400
+        [started] = log.events
+        assert started["event_type"] == "settings_checked" and started["payload"] == fallback.checked("tasks")
+        assert timers == []
+        every.assert_not_called()
         fallback.defaulted("MH_LATER", "-1", 1, "positive")
-        wall[0] += 60
-        await turn()
     _, changed = log.read(event_type="settings_checked")["events"]
     assert changed["payload"] == fallback.checked("tasks") and len(changed["payload"]["defaulted"]) == 2
 
@@ -374,27 +393,6 @@ def test_a_restart_batches_repeated_defaults_by_setting_without_changing_the_sig
         ("environment:MH_MIDDLE", 1),
         ("environment:MH_LAST", 1),
     ]
-
-
-async def test_interval_overflow_records_a_gap_and_a_restart_has_a_new_identity(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    wall = [1_000_000.0]
-    log = Log(wall)
-    reporter = _restarted(log, [0.0], wall)
-    monkeypatch.setattr(problem, "MAX_RECEIPTS", 1)
-    reporter.emit(_record(logging.ERROR, "first"))
-    reporter.emit(_record(logging.ERROR, "another"))
-    await reporter.report()
-    reporter.close()
-    restarted = _restarted(log, [0.0], wall)
-    await restarted.report()
-    busy, stopped, started = log.intervals()
-    assert len(log.sent()) == 2
-    assert busy["incomplete"] and len(busy["observations"]) == 1
-    assert stopped["stopped"] and stopped["process_id"] != started["process_id"]
-    assert not started["incomplete"]
-    restarted.close()
 
 
 async def test_worker_flushes_records_logged_while_temporal_stops(monkeypatch: pytest.MonkeyPatch) -> None:

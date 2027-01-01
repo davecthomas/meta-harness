@@ -42,20 +42,14 @@ def _monitor(source: str, now: datetime, good: bool) -> Signal:
     )
 
 
-def _checks(
-    checks: list[scheduled.Coverage], now: datetime, previous: dict[str, Record]
-) -> tuple[dict[str, Signal], bool]:
+def _checks(checks: list[scheduled.Coverage], now: datetime, previous: dict[str, Record]) -> dict[str, Signal]:
     results: dict[str, Signal] = {}
-    delivery_ok = False
     for check in checks:
         key = f"check:{check.service}:{check.name}"
-        arrival = check.name == following.CHECK_NAME
-        kind = "event" if arrival or check.name == event_checks.WATCH else "scheduled"
+        kind = "event" if check.name == event_checks.WATCH else "scheduled"
         missed = check.missed(now)
         # A service clock can run ahead of the planner. Quarantine only that source.
         future = any(at and at > now for at in (check.started_at, check.ended_at))
-        if arrival and check.service == "planner":
-            delivery_ok = check.passed is True and not missed and not future
         results[key] = Signal(
             check.service,
             policy.SignalEvidence(
@@ -82,7 +76,7 @@ def _checks(
                     missed=missed,
                 ),
             )
-    return results, delivery_ok
+    return results
 
 
 def _retained(
@@ -193,13 +187,16 @@ def _reports(
 
 def _losses(
     reports: list["report_feed.Report"],
-    checks: list[scheduled.Coverage],
+    coverage: dict[str, "report_feed.Coverage"],
     rows: dict[str, dict[str, Any]],
     previous: dict[str, Record],
     now: datetime,
 ) -> dict[str, Signal]:
-    """A client reports permanently dropped events once it can send again. Require a later successful probe too."""
-    probes = {problem.source_id(c.service): c for c in checks if c.name == following.CHECK_NAME}
+    """A client reports permanently dropped events once it can send again. The loss is over once the planner has read
+    the event log to its end after it."""
+    # One reader reads every service's log, so any service's coverage says when.
+    read = coverage["planner"]
+    checked = read.checked_at if read.complete else None
     losses: dict[str, tuple[datetime, str]] = {}
     for report in reports:
         if rows.get(report.signature, {}).get("logger") == "meta_harness.events.lost":
@@ -213,8 +210,6 @@ def _losses(
                 losses[old.source] = failure, old.signature
     result = {}
     for source, (lost, signature) in losses.items():
-        probe = probes.get(source)
-        checked = probe.ended_at if probe and probe.passed and not probe.missed(now) else None
         recovered = bool(checked and lost < checked <= now)
         result[f"loss:{source}"] = Signal(
             source,
@@ -291,28 +286,15 @@ def gather(
     console, errors = edge_collection.console(conn, now)
     signals = _reports(reports + errors, {**spans, "console": console}, setup, windows, now, previous, rows)
     checks = scheduled.coverage(conn)
-    scheduled_signals, delivery_ok = _checks(checks, now, previous)
-    for row in rows.values():
-        key = legacy_sources.check(row)
-        if not key or key not in scheduled_signals:
-            continue
-        signal = scheduled_signals[key]
-        at = reading.at({"time_utc": row.get("last_seen")})
-        if at and at <= now:
-            check = signal.evidence
-            scheduled_signals[key] = replace(
-                signal,
-                evidence=replace(check, since=min(check.since, at), failures=(*check.failures, policy.Occurrence(at))),
-            )
-    signals.update(scheduled_signals)
-    for key, at in scheduled.retired(conn).items():
+    signals.update(_checks(checks, now, previous))
+    for key, at in scheduled.retired(conn, now).items():
         for name in (key, f"monitor:{key}"):
             if name in previous and name not in signals and at <= now:
                 old = previous[name]
                 signals[name] = Signal(
                     old.source, policy.SignalEvidence(old.kind, now, at, now + MINUTE, retired_at=at)
                 )
-    signals.update(_losses(reports, checks, rows, previous, now))
+    signals.update(_losses(reports, spans, rows, previous, now))
     at, blocks = decision_store.owner(conn, impact_feed.SOURCE, now)
     _impact(signals, impact_feed.BLOCKS.validate_python(blocks), at, now, previous)
     edge_ok = edge_collection.coverage(conn, now)
@@ -359,7 +341,7 @@ def gather(
         signals,
         rows,
         min((span.end for span in spans.values()), default=None),
-        delivery_ok,
+        following.hears(),
         ready,
         routes,
         signatures,

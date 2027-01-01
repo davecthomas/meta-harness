@@ -7,14 +7,14 @@ import { ReadFailed, retriesOf } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { StateLabel, type State } from "../../components/StateLabel";
 import { useData } from "../../data";
-import { dateTimeWithZone, number, quickDuration, timeOrDay } from "../../display";
+import { dateTimeWithZone, number, timeOrDay } from "../../display";
 import type { EventCheck, HealthEvents as Events, PassStatus } from "./api";
 import { problemCard } from "./healthQuery";
 
 // The Health page's Events part: whether Muxxy's own events arrive and whether any was lost, a line each, and each
 // background pass of the planner once opened. The planner decides how each line stands (health/event_checks.py).
 
-// What each line says when its check finds nothing wrong, finds something, and has not run yet.
+// What each line says when nothing is wrong, when something is, and before it can tell.
 interface Words {
   good: string;
   bad: string;
@@ -22,11 +22,7 @@ interface Words {
 }
 
 const LOSS: Words = { good: "No event lost in the last day", bad: "Events were lost in the last day", waiting: "" };
-const arrival = (seconds: number | null): Words => ({
-  good: `Events arrive in ${quickDuration((seconds ?? 0) * 1000)}`,
-  bad: "An event did not arrive",
-  waiting: "Not checked yet: whether events arrive",
-});
+const ARRIVAL: Words = { good: "Events arrive", bad: "Events do not arrive", waiting: "Muxxy is connecting to the event service" };
 
 // What puts a problem's words under its line's label, past the icon (StateLabel: an icon of 16 px and a gap of 4).
 const UNDER_LABEL = 20;
@@ -99,7 +95,7 @@ export function HealthEvents() {
 function Lines({ data }: { data: Events }) {
   return (
     <Stack gap={6}>
-      <Check name="arrival" check={data.arrival} words={arrival(data.arrival.seconds)} />
+      <Check name="arrival" check={data.arrival} words={ARRIVAL} />
       <Check name="loss" check={data.loss} words={LOSS} />
     </Stack>
   );
