@@ -352,6 +352,23 @@ def duration(
     return two(days, "d", hours, "h")
 
 
+def model_name(name: str) -> str:
+    """A model's name for people: the name alone, with no engine and no harness profile. Both
+    harness:pi-lean/claude:claude-opus-5-6 and claude:claude-opus-5-6 read claude-opus-5-6. An engine alone, which a
+    classifier may be, reads as it is. Nobody outside Configuration knows a harness profile, so every sentence,
+    notice and label for people names a model through here."""
+    # The one reader of a harness pair (config/ai_models.py), which imports this module.
+    from meta_harness.config import ai_models
+
+    _, model = ai_models.split(name)
+    return model.partition(":")[2] or model
+
+
+def listed(names: list[str]) -> str:
+    """Names as a sentence lists them: "a", "a and b", "a, b and c"."""
+    return " and ".join(part for part in (", ".join(names[:-1]), *names[-1:]) if part)
+
+
 def _load_defaults() -> None:
     """Writes each kind of value once in the default locale and time zone, so Babel and zoneinfo read their files
     now, outside any workflow. A workflow writes only in the defaults, and the Temporal sandbox refuses a file

@@ -24,6 +24,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 from meta_harness import db, overrides, owners, remote, spoken, user_keys
+from meta_harness.work import Work
 from meta_harness.planner import key_check
 from meta_harness.said import capped
 from meta_harness import errors
@@ -162,6 +163,35 @@ def needed() -> list[str]:
         return []
     found = {routing.provider_of(model.partition(":")[0]) for model in models}
     return [provider for provider in user_keys.PROVIDERS if provider in found]
+
+
+# The provider whose key pays only for the classifier, Jev: it runs no task and reviews no pull request, so it does not
+# count toward what a person's keys can run.
+CLASSIFIER_ONLY = frozenset({"typesafe"})
+KEY_SETS = Work.for_deployment("the keys people hold, for the AI models page")
+
+
+def key_sets() -> dict[frozenset[str], int]:
+    """How many people hold exactly each set of providers' keys. The AI models page warns from it
+    (config/ai_models.py `warnings`): a person's tasks and reviews run only on the providers they hold a key for. A
+    key that pays only for the classifier does not count, and neither does a person whose access ended. Whoever holds
+    no key uses the deployment's keys or runs nothing, so they are in no set. Empty while people's own keys are off."""
+    if not user_keys.enabled():
+        return {}
+    with db.session(KEY_SETS, autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT lower(k.email), k.provider FROM planner.user_key k"
+            " LEFT JOIN planner.console_user u ON lower(u.email) = lower(k.email)"
+            " WHERE u.status IS DISTINCT FROM 'deprovisioned'"
+        ).fetchall()
+    by_person: dict[str, set[str]] = {}
+    for email, provider in rows:
+        if provider not in CLASSIFIER_ONLY:
+            by_person.setdefault(email, set()).add(provider)
+    found: dict[frozenset[str], int] = {}
+    for providers in by_person.values():
+        found[frozenset(providers)] = found.get(frozenset(providers), 0) + 1
+    return found
 
 
 def providers_of(email: str) -> list[str] | None:

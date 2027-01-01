@@ -1,6 +1,7 @@
 """The running gateway's model list. Keep a complete answer across outages and service restarts."""
 
 import asyncio
+import re
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -172,6 +173,32 @@ class Catalog:
     def known(self, kind: str) -> set[str]:
         """Include retired names so a saved use can still be identified."""
         return {name for name, model in self.models.items() if kind in model.kinds}
+
+
+# One part of a model's name that is a version number: 5, 08 or 6.1.
+_NUMBER = re.compile(r"\d+(\.\d+)*")
+# A part with this many digits in a row is a date, such as 20251101 or the 2024 of 2024-08-06.
+_DATE_DIGITS = 4
+
+
+def family(model: str) -> tuple[str, tuple[int, ...]] | None:
+    """A model's family and its version, from its name: the name with its version number taken out, and the number
+    for ordering. So claude-opus-5-5 and claude-opus-5-6 are one family, as are gpt-6-sol and gpt-6.1-sol, while
+    gpt-6-sol and gpt-6-luna are two. None for a name that gives no version to order by: one with no number, with a
+    date in it (claude-opus-4-5-20251101), or with numbers in two places.
+
+    model: the name alone, with no engine. Two models are versions of one another only when they are also the same
+    provider's, which the caller checks. This is the one place the rule is written: what offers a newer version
+    reads it (replacements.offers)."""
+    parts = model.split("-")
+    numbered = [i for i, part in enumerate(parts) if _NUMBER.fullmatch(part)]
+    if not numbered or numbered != list(range(numbered[0], numbered[-1] + 1)):
+        return None
+    digits = [n for i in numbered for n in parts[i].split(".")]
+    if any(len(n) >= _DATE_DIGITS for n in digits):
+        return None
+    name = "-".join([*parts[: numbered[0]], "#", *parts[numbered[-1] + 1 :]])
+    return name, tuple(int(n) for n in digits)
 
 
 def _model(entry: _Entry, use: _Use, engine: str, kind: str) -> Model:

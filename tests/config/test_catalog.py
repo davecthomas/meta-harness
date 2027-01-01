@@ -81,7 +81,8 @@ def test_replacements_show_each_models_own_description_and_optional_page(
         description_source="published",
     )
 
-    (row,) = replacements.to_replace({"allowed": ["openai-realtime:gpt-realtime-2"]}, catalog.parse(answer))
+    document = {"jobs": {"talk": {"models": ["openai-realtime:gpt-realtime-2"]}}}
+    (row,) = replacements.to_replace(document, catalog.parse(answer))
     assert row["model"]["description"] == "Voice chat."
     assert row["model"]["description_url"] is None
     (choice,) = row["choices"]

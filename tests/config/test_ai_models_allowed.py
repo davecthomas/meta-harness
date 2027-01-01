@@ -323,7 +323,7 @@ def test_a_completion_model_in_the_embedding_jobs_list_is_refused():
 
 
 def test_talking_takes_one_speech_model_and_no_other_kind():
-    spoken = sorted(ai_models.known_for(ai_models.BY_KEY["talk"]))
+    spoken = sorted(catalog.current().known("speech"))
     document = made()
     document["jobs"]["talk"] = {"models": spoken[:1]}
     assert ai_models.check(document, OTHERS) == []

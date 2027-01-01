@@ -247,6 +247,11 @@ def test_a_saved_document_that_lists_a_job_of_an_earlier_release_loads_without_i
     assert loaded == seed and ai_models.check(loaded, others) == []
 
 
+def _choices(kind: str) -> set[str]:
+    """What the page offers a place that needs this kind of work."""
+    return {row["name"] for row in ai_models.choices(kind, catalog.current())}
+
+
 def test_talking_with_muxxy_is_a_job_of_one_speech_model_from_its_own_section():
     job = ai_models.BY_KEY["talk"]
     assert (job.name, job.tool, job.optional, job.many, job.catalog) == ("Talk with Muxxy", "", True, False, "speech")
@@ -259,7 +264,7 @@ def test_talking_with_muxxy_is_a_job_of_one_speech_model_from_its_own_section():
     for file in (PLANNER, off):
         assert ai_models.derive(TIERS, PLANNING, POLICY, file)["jobs"]["talk"] == {"models": []}
     # The one that ships is a speech model the gateway lists.
-    assert ai_models.seed()["jobs"]["talk"]["models"][0] in ai_models.known_for(job)
+    assert ai_models.seed()["jobs"]["talk"]["models"][0] in _choices(job.catalog)
 
 
 def test_a_model_that_takes_and_gives_speech_is_offered_to_talking_and_to_no_run(
@@ -268,9 +273,9 @@ def test_a_model_that_takes_and_gives_speech_is_offered_to_talking_and_to_no_run
     speech = model_catalog.known("speech")
     assert speech and all(name.startswith("openai-realtime:") for name in speech)
     assert all(model_catalog.models[name].input_per_1m and model_catalog.models[name].output_per_1m for name in speech)
-    assert not speech & ai_models.known_for(ai_models.BY_KEY["similar_goals"])
-    assert speech <= ai_models.known() and ai_models.known_for(ai_models.BY_KEY["talk"]) == speech
-    assert not speech & ai_models.known_for_tiers()
+    active = {name for name in speech if model_catalog.models[name].standing == "active"}
+    assert active and _choices("speech") == active
+    assert not speech & (_choices("embedding") | _choices("completions") | _choices("classification"))
 
 
 def test_matching_what_a_person_asks_for_is_one_optional_embedding_job_filled_into_older_documents():

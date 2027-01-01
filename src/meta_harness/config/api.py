@@ -11,9 +11,14 @@
     GET  /v1/display                      how numbers, money, dates and times read: the locale and the time zone
                                           the services write in, defaults included, for every signed-in person
     GET  /v1/config/catalog               the latest complete list of models Muxxy can use
-    GET  /v1/config/ai-models             each job and the allowed models due for replacement
-    POST /v1/config/ai-models/preview     list replacements or switch a model throughout a draft without saving it
-    POST /v1/config/ai-models/replace     replace selected models throughout the active configuration
+    GET  /v1/config/ai-models             the AI models page's state for the saved version (ai_models.state): every
+                                          job, tier and the classifiers with its models and what may go there, what
+                                          would stop a save, the warnings with their fixes, and what can be replaced
+    POST /v1/config/ai-models/draft       the same state for a draft: {document}; it saves nothing
+    POST /v1/config/ai-models/replace     replace models in every job, tier and classifier, as one new version:
+                                          {replacements}; with review, a swap that would add a warning saves nothing
+                                          and answers the swapped draft
+    POST /v1/config/ai-models/preview     for a page opened before the deploy: what can take a model's place in a draft
     GET  /v1/config/models                the installed library's prices for Other harnesses
     GET  /v1/config/classifiers           the router classifier's engines, each with its models, for the tier form
     GET  /v1/config/images                the harness images the deployment builds, for a profile's image; 422
@@ -68,7 +73,21 @@ class SaveIn(BaseModel):
 
 
 class ReplaceIn(BaseModel):
+    """The models to replace, each <engine>:<model> with the one that takes its place: a row's `swap`, or
+    `replace_all`, from the page's state."""
+
     replacements: dict[str, str | None] = Field(min_length=1)
+    # True from the page that opens its review with a warning: a swap that would add one then saves nothing. A page
+    # opened before the deploy cannot show a warning and sends none, and its swap saves as a save of its own would.
+    review: bool = False
+
+
+class DraftIn(BaseModel):
+    """A draft of the AI models, as the page holds it: a tier may name its `profile` once and its models alone."""
+
+    document: dict[str, Any]
+    # Swaps to apply to the draft first: a row's `swap`, for a page that holds other unsaved changes.
+    replacements: dict[str, str] = Field(default_factory=dict)
 
 
 class PreviewIn(BaseModel):
@@ -107,11 +126,16 @@ def router(
     events: Any,
     extra_check: Callable[[str, dict[str, Any]], list[str]] | None = None,
     on_change: Callable[[str, dict[str, Any]], None] | None = None,
+    key_sets: Callable[[], dict[frozenset[str], int]] | None = None,
+    on_replaced: Callable[[dict[str, str], dict[str, Any], str], None] | None = None,
 ) -> APIRouter:
     """The configuration API. extra_check adds the owning service's own reasons to refuse a document, such as
     the planner's: a repo an open goal names cannot leave the registry. on_change is what the owning service does
     once a version is active, with its kind and document, such as the planner's: a setting the save fixed leaves
-    what needs the operator at once."""
+    what needs the operator at once. key_sets says how many people hold exactly each set of providers' keys, which
+    the AI models' warnings are about (the planner's user_keys_api.key_sets). on_replaced is what the owning service
+    does once a model replacement is saved, with each replaced model and the one that took its place, the saved
+    version, and who replaced them: the planner moves people's own picks and tells those whose goals ran on one."""
     api = APIRouter()
 
     def refuse_extra(kind: str, document: dict[str, Any]) -> None:
@@ -130,6 +154,12 @@ def router(
         store.announce(events, saved, who)
         if on_change:
             on_change(kind, saved["document"])
+
+    def models_state(document: dict[str, Any], current: catalog.Catalog | None) -> dict[str, Any]:
+        """The AI models page's state for a version, saved or draft, checked as a save of it now would be."""
+        others = {name: store.active_document(name)[1] for name in KINDS if name != "ai_models"}
+        before = ai_models.Snapshot(store.active_document("ai_models")[1], current)
+        return ai_models.state(document, others, current, key_sets() if key_sets else {}, before)
 
     # Who reads and changes each kind is the access table's (access_levels.py): every service's app holds each route
     # to it by its path (auth.held_to_table). Every user reads most kinds and only a sysadmin changes one. This list
@@ -297,11 +327,34 @@ def router(
         ),
     )
     def every_model(who: str = Depends(operator)) -> dict:
-        """Every model Muxxy uses, by job, as the services read them now (ai_models.py)."""
-        _, document = store.active_document("ai_models")
+        """Every model Muxxy uses, by job, as the services read them now, and for whoever may change them the page's
+        state for the saved version (ai_models.state). `state` is null for a reader who may not: its warnings count
+        the keys other people hold. The fields beside it are the ones a page opened before the deploy reads, and a
+        later pull request removes them."""
+        version, document = store.active_document("ai_models")
         current = catalog.current()
-        return {**ai_models.page(current), "to_replace": replacements.to_replace(document, current)}
+        return {
+            **ai_models.page(current),
+            "to_replace": replacements.to_replace(document, current),
+            "version": version,
+            "state": models_state(document, current) if owners.changes_area("ai_models") else None,
+        }
 
+    @api.post(
+        "/v1/config/ai-models/draft",
+        openapi_extra=spoken.route(spoken.Unspoken("The AI models page sends it the unsaved draft it holds.")),
+    )
+    def draft_models(body: DraftIn, who: str = Depends(operator)) -> dict:
+        """The page's state for a draft, in the form a save would store it. It saves nothing: opening the review
+        checks the draft here, so problems show before Save."""
+        current = catalog.current()
+        document = ai_models.normalized(body.document)
+        if body.replacements:
+            document = replacements.swapped(document, body.replacements)
+        return {"document": document, "state": models_state(document, current)}
+
+    # It stays for a page opened before the deploy, and a later pull request removes it: the page now sends its
+    # draft to the draft route.
     @api.post(
         "/v1/config/ai-models/preview",
         openapi_extra=spoken.route(spoken.Unspoken("The model picker needs the unsaved draft on the page.")),
@@ -316,10 +369,23 @@ def router(
         ),
     )
     def replace_models(body: ReplaceIn, who: str = Depends(operator)) -> dict:
-        """Apply only explicit choices, checking them again under the active version's lock."""
+        """Replace the chosen models in every job, tier and classifier, as one new version, checking each choice
+        again under the active version's lock. The answer is the saved version with `saved` true and the page's
+        `state`. With `review`, a swap that would add a warning, such as leaving someone without reviews, saves
+        nothing: the answer is `saved` false with the swapped draft as `document` and its `state`, for the page's
+        review. The body without `review` stays for a page opened before the deploy, and a later pull request makes
+        the review the only way."""
+        if body.review:
+            current = catalog.current()
+            active = store.active_document("ai_models")[1]
+            proposed, _ = replacements.replace(active, body.replacements, current)
+            keys = key_sets() if key_sets else {}
+            known = [(w["at"], w["says"]) for w in ai_models.warnings(active, current, keys)]
+            if any((w["at"], w["says"]) not in known for w in ai_models.warnings(proposed, current, keys)):
+                return {"saved": False, "document": proposed, "state": models_state(proposed, current)}
 
         def update(document: dict[str, Any], kept: catalog.Catalog | None) -> tuple[dict[str, Any], str]:
-            proposed, note = replacements.replaced(document, body.replacements, kept)
+            proposed, note = replacements.replace(document, body.replacements, kept)
             refuse_extra("ai_models", proposed)
             return proposed, note
 
@@ -327,13 +393,15 @@ def router(
             with pool().connection() as conn:
                 saved = store.change(conn, "ai_models", who, update)
         except ConfigError as err:
-            # A tier or review rule can reject an otherwise valid pick. Show it beside the chosen row.
+            # A rule of the whole version can reject an otherwise valid pick. Show it beside the chosen row.
             if len(body.replacements) == 1:
                 old = next(iter(body.replacements))
                 raise inbound.Refused([f"{old}: {reason}" for reason in err.reasons]) from err
             raise inbound.Refused(err.reasons) from err
         changed("ai_models", saved, who)
-        return saved
+        if on_replaced:
+            on_replaced({old: new for old, new in body.replacements.items() if new}, saved, who)
+        return {**saved, "saved": True, "state": models_state(saved["document"], catalog.current())}
 
     @api.get(
         "/v1/config/classifiers",

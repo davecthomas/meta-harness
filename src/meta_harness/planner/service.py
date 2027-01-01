@@ -2436,7 +2436,11 @@ def create_app(
         return reasons
 
     app.include_router(pickup_api.router(operator, bound_tracker))
-    app.include_router(config_api.router(lambda: app.state.pool, operator, events, in_use, _config_saved))
+    app.include_router(
+        config_api.router(
+            lambda: app.state.pool, operator, events, in_use, _config_saved, key_sets=user_keys_api.key_sets
+        )
+    )
 
     @app.get(
         "/health",

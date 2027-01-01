@@ -227,14 +227,14 @@ def named(document: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(m for _, models in choices.values() for m in models if m))
 
 
-def _tier_models(tier: dict[str, Any]) -> list[str]:
+def tier_models(tier: dict[str, Any]) -> list[str]:
     models = tier.get("models")
     if not isinstance(models, list):
         return []
     return list(dict.fromkeys(m for m in (split(c)[1] for c in models) if m))
 
 
-def _tier_profile(tier: dict[str, Any]) -> str:
+def tier_profile(tier: dict[str, Any]) -> str:
     """A tier's one profile: the one it names, as the page sends it, else its first model's."""
     named_here, models = tier.get("profile"), tier.get("models")
     if isinstance(named_here, str) and named_here.strip():
@@ -264,9 +264,9 @@ def normalized(document: Any) -> Any:
         if isinstance(section, dict):
             section.pop("allowed", None)
     found = [tier for tier in tiers if isinstance(tier, dict)]
-    default = next((_tier_profile(t) for t in found if t.get("name") == router.get("default_tier")), "")
+    default = next((tier_profile(t) for t in found if t.get("name") == router.get("default_tier")), "")
     for tier in found:
-        profile, models = _tier_profile(tier) or default, tier.get("models")
+        profile, models = tier_profile(tier) or default, tier.get("models")
         tier.pop("profile", None)
         if profile and isinstance(models, list) and all(isinstance(m, str) for m in models):
             bare = list(dict.fromkeys(split(m)[1] for m in models))
@@ -373,34 +373,6 @@ def seed() -> dict[str, Any]:
     return derive(read("tiers"), read("planning"), read("task_policy"), planner_file())
 
 
-def known_classifiers() -> set[str]:
-    """Classifier models and engines with defaults, including ones hidden from new pickers."""
-    return _known(catalog.current(), "classification")
-
-
-def known_for(job: Job) -> set[str]:
-    """The models the gateway lists for a job's kind of work."""
-    return _known(catalog.current(), job.catalog)
-
-
-def known_for_tiers() -> set[str]:
-    """The text models a coding tier may take: every one, since a model with no reply limit of its own runs on the
-    default (config/output_limits.json)."""
-    return _known(catalog.current(), "completions")
-
-
-def known() -> set[str]:
-    """Every model the gateway lists for work Muxxy does."""
-    current = catalog.current()
-    return {name for kind in REQUIRED for name in _known(current, kind)}
-
-
-def _known(current: catalog.Catalog | None, kind: str) -> set[str]:
-    if current is None:
-        return set()
-    return {name for name in current.known(kind) if current.models[name].available}
-
-
 REQUIRED = {
     "completions": "text model",
     "embedding": "embedding model",
@@ -475,8 +447,8 @@ def places(router: dict[str, Any], jobs: dict[str, Any]) -> list[Place]:
                     str(tier.get("description") or ""),
                     f"tier {name}",
                     "completions",
-                    _tier_models(tier),
-                    _tier_profile(tier),
+                    tier_models(tier),
+                    tier_profile(tier),
                 )
             )
     for job in JOBS:
@@ -643,6 +615,208 @@ def _check_job(
     return reasons
 
 
+def offered(model: catalog.Model) -> bool:
+    """Whether a model is offered for new work: its provider runs it with no end planned, the deployment has the
+    provider's key, and it is not a name kept only for a saved classifier."""
+    return model.available and not model.hidden and model.standing == "active"
+
+
+def choices(kind: str, current: catalog.Catalog | None) -> list[dict[str, Any]]:
+    """What may go in a place that needs this kind of work: each active model that can do it and whose provider the
+    deployment has a key for. The newest version of each model comes first. `older` marks an earlier version of one
+    in the list, which the page folds under "Show older versions". Empty until the gateway's first list arrives."""
+    if current is None:
+        return []
+    fit = [model for model in current.models.values() if kind in model.kinds and offered(model)]
+    newest: dict[tuple[str, str, str], tuple[int, ...]] = {}
+    versions = {}
+    for model in fit:
+        if model.model and (named_as := catalog.family(model.model)):
+            key = (model.provider, model.engine, named_as[0])
+            versions[model.name] = (key, named_as[1])
+            newest[key] = max(newest.get(key, named_as[1]), named_as[1])
+    rows = [
+        {
+            "name": model.name,
+            "older": model.name in versions and versions[model.name][1] < newest[versions[model.name][0]],
+        }
+        for model in fit
+    ]
+    return sorted(rows, key=lambda row: (row["older"], row["name"]))
+
+
+def _keys_said(count: int, keys: frozenset[str]) -> str:
+    """Who a warning is about: "1 person has only a Google key." or "2 people have only Google and OpenAI keys."."""
+    from meta_harness import user_keys
+
+    names = [user_keys.NAMES.get(key, key) for key in sorted(keys)]
+    people = "1 person has" if count == 1 else f"{display.number(count)} people have"
+    article = "an" if names[0][:1].lower() in "aeiou" else "a"
+    held = f"{article} {names[0]} key" if len(names) == 1 else f"{display.listed(names)} keys"
+    return f"{people} only {held}."
+
+
+def _tiers(document: dict[str, Any]) -> list[Place]:
+    from meta_harness.config.kinds import tier_place
+
+    found = places(document.get("router") or {}, document.get("jobs") or {})
+    return [place for place in found if place.at.startswith(tier_place(""))]
+
+
+def _reviewers(document: dict[str, Any]) -> list[str]:
+    review = (document.get("jobs") or {}).get("pr_review")
+    models = review.get("models") if isinstance(review, dict) else None
+    return [str(m) for m in models] if isinstance(models, list) else []
+
+
+def _lacks(document: dict[str, Any], keys: frozenset[str]) -> tuple[list[Place], bool]:
+    """What people who hold exactly these providers' keys lack in a version: the tiers with no model they can run,
+    and whether a tier's model they run has no reviewer. A pull request is reviewed by a model other than the one
+    that wrote it, so each such model needs another among the reviewers they can run."""
+    mine = sorted(keys)
+    reviewers = for_providers(_reviewers(document), mine)
+    stuck, unreviewed = [], False
+    for tier in _tiers(document):
+        runs = for_providers(tier.models, mine)
+        if not runs:
+            stuck.append(tier)
+        for model in runs:
+            wrote = display.model_name(model)
+            unreviewed = unreviewed or not any(display.model_name(r) != wrote for r in reviewers)
+    return stuck, unreviewed
+
+
+def _with_reviewers(document: dict[str, Any], added: list[str]) -> dict[str, Any]:
+    changed = deepcopy(document)
+    changed["jobs"]["pr_review"]["models"] = [*_reviewers(document), *added]
+    return normalized(changed)
+
+
+def _fix(label: str, document: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What a warning's button does: its label, and the version with the fix applied, which the page stages. With
+    no document the page opens the place's picker."""
+    return {"label": label, "document": document}
+
+
+def _review_fix(document: dict[str, Any], keys: frozenset[str], current: catalog.Catalog | None) -> dict[str, Any]:
+    """Add one of the coding models these people can run to Review a pull request when that is enough, otherwise all
+    of them: a model never reviews its own work."""
+    review = BY_KEY["pr_review"]
+    reviewers = _reviewers(document)
+    if current is None or not isinstance((document.get("jobs") or {}).get("pr_review"), dict):
+        return _fix(f"Add a model to {review.name}")
+    coding = dict.fromkeys(m for tier in _tiers(document) for m in for_providers(tier.models, sorted(keys)))
+    can_review = [m for m in coding if m not in reviewers and (found := current.resolve(m)) and offered(found)]
+    one = next((m for m in can_review if not _lacks(_with_reviewers(document, [m]), keys)[1]), None)
+    added = [one] if one else can_review
+    if not added or _lacks(_with_reviewers(document, added), keys)[1]:
+        return _fix(f"Add a model to {review.name}")
+    names = display.listed([display.model_name(m) for m in added])
+    return _fix(f"Add {names} to {review.name}", _with_reviewers(document, added))
+
+
+def _tier_fix(
+    document: dict[str, Any], tier: Place, keys: frozenset[str], current: catalog.Catalog | None
+) -> dict[str, Any]:
+    """Add the newest active model that another tier uses and these people can run."""
+    others = dict.fromkeys(m for other in _tiers(document) if other.at != tier.at for m in other.models)
+    usable = [
+        m
+        for m in for_providers(list(others), sorted(keys))
+        if current is not None and (found := current.resolve(m)) and offered(found)
+    ]
+    if not usable:
+        return _fix(f"Add a model to {tier.name}")
+    newest = max(usable, key=lambda m: (catalog.family(display.model_name(m)) or ("", ()))[1])
+    changed = deepcopy(document)
+    for mine in changed["router"]["tiers"]:
+        if isinstance(mine, dict) and f"tier {mine.get('name')}" == tier.label:
+            mine.update(profile=tier_profile(mine), models=[*tier_models(mine), newest])
+    return _fix(f"Add {display.model_name(newest)} to {tier.name}", normalized(changed))
+
+
+def warnings(
+    document: dict[str, Any], current: catalog.Catalog | None, holders: dict[frozenset[str], int]
+) -> list[dict[str, Any]]:
+    """What the sysadmin should know about a version that saves all the same, each with the place it is about and
+    its fix. A person runs their work on their own keys, so for each set of providers that people hold keys for, it
+    says when a tier has no model they can run, and when a model they run has no reviewer. Nobody affected: nothing
+    said.
+
+    holders: how many people hold exactly each set of providers' keys (planner/user_keys_api.key_sets)."""
+    found = []
+    for keys in sorted(holders, key=sorted):
+        if not keys or holders[keys] <= 0:
+            continue
+        who = _keys_said(holders[keys], keys)
+        stuck, unreviewed = _lacks(document, keys)
+        for tier in stuck:
+            tasks = f"{tier.name[:1].lower()}{tier.name[1:]}"
+            found.append(
+                {
+                    "at": tier.at,
+                    "says": f"{who} Muxxy can't run their {tasks}.",
+                    "fix": _tier_fix(document, tier, keys, current),
+                }
+            )
+        if unreviewed:
+            says = f"{who} Their pull requests would get no reviews."
+            found.append({"at": job_place("pr_review"), "says": says, "fix": _review_fix(document, keys, current)})
+    return found
+
+
+def state(
+    document: dict[str, Any],
+    others: dict[str, dict[str, Any]],
+    current: catalog.Catalog | None,
+    holders: dict[frozenset[str], int],
+    before: Snapshot | None = None,
+) -> dict[str, Any]:
+    """Everything the AI models page shows and checks for one version, saved or draft, so the page draws it and
+    keeps no rule of its own:
+
+    - places: each coding tier, each job and the classifiers, with its models in order and what may go there.
+    - problems: what would stop a save, each with its place.
+    - warnings: what the sysadmin should know, each with its place and its fix.
+    - offers: what can be replaced, and replace_all, what Replace all sends.
+
+    before: what a save of this version would replace, which decides whether a model is newly used."""
+    from meta_harness.config import replacements
+
+    problems = [{"at": problem.at, "says": problem.says} for problem in check(document, others, before)]
+    router, jobs = document.get("router"), document.get("jobs")
+    readable = (
+        isinstance(router, dict)
+        and isinstance(jobs, dict)
+        and isinstance(router.get("tiers"), list)
+        and isinstance(router.get("classifier") or {}, dict)
+    )
+    if not readable:
+        return {"places": [], "problems": problems, "warnings": [], "offers": [], "replace_all": {}}
+    by_kind = {kind: choices(kind, current) for kind in REQUIRED}
+    rows = replacements.offers(document, current)
+    return {
+        "places": [
+            {
+                "at": place.at,
+                "name": place.name,
+                "does": place.does,
+                "kind": place.kind,
+                "models": place.models,
+                "profile": place.profile,
+                "many": place.many,
+                "optional": place.optional,
+                "choices": by_kind[place.kind],
+            }
+            for place in places(router, _with_added_jobs(jobs))
+        ],
+        "problems": problems,
+        "warnings": warnings(document, current, holders),
+        "offers": [row.served() for row in rows],
+        "replace_all": replacements.replace_all(rows),
+    }
+
+
 def overlay(kind: str, document: dict[str, Any], models: dict[str, Any]) -> dict[str, Any]:
     """A kind's document with every model taken from the models document: what a service reads. A job with
     no model leaves the kind's own setting as it is, so a service's default still applies."""
@@ -723,8 +897,12 @@ def with_model(job: str, settings: dict[str, Any]) -> dict[str, Any]:
 
 
 def page(current: catalog.Catalog | None) -> dict[str, Any]:
-    """Each job and its kind of work, plus the model lists an older console reads."""
-    by_kind = {kind: sorted(_known(current, kind)) for kind in REQUIRED}
+    """Each job and its kind of work, with the model lists the console page shown before this release reads. It
+    stays for a page opened before the deploy, and a later pull request removes it: the page now draws `state`."""
+    by_kind = {
+        kind: sorted(name for name in current.known(kind) if current.models[name].available) if current else []
+        for kind in REQUIRED
+    }
     return {
         "jobs": [
             {

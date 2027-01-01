@@ -391,7 +391,7 @@ def test_only_people_who_can_change_ai_models_get_the_model_needs_in_order_until
     assert "replace_model" not in _actions(edge, "ana@example.com", "user")
     assert "replace_model" not in _actions(edge, "dev@example.com", "muxxy_dev")
 
-    document, _ = replacements.replaced(document, {retired: active, overdue: active, soon: active}, model_catalog)
+    document, _ = replacements.replace(document, {retired: active, overdue: active, soon: active}, model_catalog)
     kept.recorded("config_changed")
     assert not model_alerts.in_use()
     assert "replace_model" not in _actions(edge, "root@example.com", "admin")
