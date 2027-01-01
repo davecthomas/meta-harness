@@ -157,14 +157,13 @@ test.each<[string, () => Promise<HTMLElement>]>([
 });
 
 test("a read with a pace of its own says that it tries again on it; any other says the store's time", () => {
-  expect(retriesOf(api.killSwitch())).toBe("The page tries again in 15 seconds.");
   expect(retriesOf(api.pullChecks("t-1", true))).toBe("The page tries again in 5 seconds.");
   // A pace slower than the store's own retry leaves the store's.
   expect(retriesOf(api.pullChecks("t-1", false))).toBe(READS_AGAIN);
-  expect(retriesOf(api.supervisor())).toBe(READS_AGAIN);
+  expect(retriesOf(api.killSwitch())).toBe(READS_AGAIN);
 });
 
-test("a task's checks and the kill switch say when they are read again, from the read's own pace", async () => {
+test("a task's checks say when they are read again from the read's own pace, and the kill switch from the store's", async () => {
   failReads();
   draw(
     <>
@@ -173,7 +172,7 @@ test("a task's checks and the kill switch say when they are read again, from the
     </>,
   );
   expect((await screen.findByTestId("read-failed")).textContent).toContain("The page tries again in 5 seconds.");
-  expect((await alertSaying(/^Could not read the kill switch$/)).textContent).toContain("Muxxy could not be reached. The page tries again in 15 seconds.");
+  expect((await alertSaying(/^Could not read the kill switch$/)).textContent).toContain(`Muxxy could not be reached. ${READS_AGAIN}`);
 });
 
 const sources = import.meta.glob("/src/**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
