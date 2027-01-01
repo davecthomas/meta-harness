@@ -161,5 +161,5 @@ def test_several_matches_are_offered_as_shortened_sentences(embedding: Fake):
 
 def test_a_find_call_is_one_line_with_no_words():
     line = talk_lines.called("00000000-0000-0000-0000-000000000000", "find", {"found": 0}, False, talk_tools.Took())
-    assert line.tool == "find" and line.ended == talk_lines.ANSWERED
+    assert line.tool == "find" and line.ended == talk_lines.MISSED
     assert "pause" not in line.says

@@ -3742,6 +3742,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   | `failed` | A tool failed, or the console said nothing in time |
   | `answered` | A tool answered, or Muxxy replied with no tool call |
   | `unclear` | The answer asked the person for more (`which` or `tell`) |
+  | `missed` | `find` found nothing |
 
   The planner works `ended` out from what the call returned to the model and from what it noted as it checked
   the call (a `Took`), never from a sentence. A reason is a sentence for the person, from the console, an error

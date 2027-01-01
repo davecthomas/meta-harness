@@ -31,9 +31,9 @@ export function UnderstoodSection() {
   );
 }
 
-// One line. A mark stands by what did not happen, so it is found at a glance.
+// One line. A mark stands by what did not happen and by a question Muxxy found nothing for, so it is found at a glance.
 function Said({ line }: { line: TalkLine }) {
-  const not = line.ended === "refused" || line.ended === "failed";
+  const not = line.ended === "refused" || line.ended === "failed" || line.ended === "missed";
   return (
     <Group gap={6} wrap="nowrap" align="flex-start" data-ended={line.ended}>
       {not && <IconExclamationCircle size={16} color="var(--mantine-color-red-7)" aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />}
