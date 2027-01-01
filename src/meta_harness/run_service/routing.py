@@ -119,7 +119,8 @@ OUTPUT_LIMITS_PATH = REPO_ROOT / "config" / "output_limits.json"
 
 
 def output_limits() -> tuple[int, dict[str, int]]:
-    """Keep the fallback separate so only explicit limits qualify a model for coding."""
+    """The longest reply a run asks a model for: the default, and each model that has a number of its own. A model
+    the file does not name takes the default, so a new model can code on the day the gateway lists it."""
     limits = json.loads(OUTPUT_LIMITS_PATH.read_text(encoding="utf-8"))
     if not isinstance(limits, dict):
         raise CandidateError("output_limits.json must contain an object.")
@@ -346,24 +347,16 @@ def validate() -> list[str]:
     Raises:
         CandidateError: A harness profile is malformed, or a tier candidate is not a valid harness pair.
         ValueError: models.json has no router, or it names no default_tier.
-            An output limit is missing or not a positive integer (CandidateError).
+            An output limit is not a positive integer (CandidateError).
     """
     errors = [error for name, profile in profiles().items() for error in profile_errors(name, profile)]
     if errors:
         raise CandidateError(f"{PROFILES_PATH.name}: " + "; ".join(errors))
-    _, coding_limits = output_limits()
-    # File-only deployments bypass the console's save check. A preexisting database choice
-    # must not prevent the worker from starting while the sysadmin fixes it.
-    from_file = not _from_database()
+    output_limits()
     lines = []
     config = router().config
     for tier in config.tiers:
-        names = []
-        for entry in tier.candidates:
-            pair = candidate(entry.engine, entry.model)
-            if from_file and pair.model not in coding_limits:
-                raise CandidateError(f"tier {tier.name}: set a limit for {pair.model} in output_limits.json")
-            names.append(pair.label)
+        names = [candidate(entry.engine, entry.model).label for entry in tier.candidates]
         thinking = getattr(tier, "thinking", None)
         level = getattr(thinking, "value", thinking)
         if level is not None and level not in THINKING_LEVELS:

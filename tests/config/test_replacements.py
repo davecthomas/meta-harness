@@ -208,22 +208,6 @@ def test_a_missing_key_blocks_an_allowed_replacement_but_not_a_swap_away_from_th
     assert replaced(document, {OLD: FLASH}, model_catalog)[0]["jobs"]["report"]["models"] == [FLASH]
 
 
-def test_a_suggestion_without_a_limit_stops_qualifying_when_a_tier_uses_the_old_model(model_catalog: Catalog) -> None:
-    model_catalog.models[FLASH] = replace(model_catalog.models[FLASH], coding_output_limit=None)
-    document = {"allowed": [GEMINI, NEW], "jobs": {"report": {"models": [GEMINI]}}}
-    (row,) = to_replace(document, model_catalog)
-    assert row["choices"][0]["name"] == FLASH
-    assert replaced(document, {GEMINI: FLASH}, model_catalog)[0]["jobs"]["report"]["models"] == [FLASH]
-
-    active = {**document, "router": {"tiers": [{"name": "easy", "models": [f"harness:p/{GEMINI}"]}]}}
-    (row,) = to_replace(active, model_catalog)
-    choices = {choice["name"] for choice in row["choices"]}
-    assert FLASH not in choices and NEW in choices
-    with pytest.raises(inbound.Refused) as err:
-        replaced(active, {GEMINI: FLASH}, model_catalog)
-    assert err.value.reasons == [f"{GEMINI}: {FLASH} has no coding output limit. Pick another model."]
-
-
 def test_rows_left_blank_stay_as_they_were(model_catalog: Catalog) -> None:
     document = {"allowed": [OLD, VOICE], "jobs": {"talk": {"models": [VOICE]}}}
 
@@ -303,17 +287,6 @@ def test_preview_protects_the_only_usable_classifier_even_when_no_classifier_run
         preview(draft, NEW, other, model_catalog)
     draft.allowed.append("claude")
     assert other in preview(draft, NEW, None, model_catalog)["choices"]
-
-
-def test_preview_checks_the_latest_coding_limit_only_for_a_tier(model_catalog: Catalog) -> None:
-    draft = Draft.model_validate(ai_models.seed())
-    other = "claude:claude-opus-5-6"
-    assert other in preview(draft, NEW, None, model_catalog)["choices"]
-    model_catalog.models[other] = replace(model_catalog.models[other], coding_output_limit=None)
-    assert other not in preview(draft, NEW, None, model_catalog)["choices"]
-    with pytest.raises(inbound.Refused):
-        preview(draft, NEW, other, model_catalog)
-    assert other in preview(draft, "claude:claude-haiku-4-5", None, model_catalog)["choices"]
 
 
 def test_preview_follows_the_providers_in_the_draft_and_preserves_unfinished_edits(model_catalog: Catalog) -> None:

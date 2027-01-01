@@ -1499,37 +1499,28 @@ def test_a_models_document_is_refused_with_what_to_do(client, change, reason):
     assert any(reason in r for r in refused.json()["detail"]["reasons"]), refused.json()
 
 
-def test_save_rollback_and_replacement_refuse_a_coding_model_with_only_the_default_limit(
+def test_a_coding_model_with_only_the_default_limit_saves_in_a_tier(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    original = client.get(MODELS).json()["document"]
-    edited = copy.deepcopy(original)
+    """A model config/output_limits.json does not name, such as one the gateway listed today, can be saved in a
+    coding tier, and the catalog serves the limit its run is sent: the default."""
+    edited = copy.deepcopy(client.get(MODELS).json()["document"])
     name = "claude:claude-opus-5-6"
-    edited["allowed"].append(name)
     edited["router"]["tiers"][0]["models"].append(f"harness:pi-lean/{name}")
-    client.put(MODELS, json={"document": edited}).raise_for_status()
-    client.put(MODELS, json={"document": original}).raise_for_status()
-
-    # A later release drops the model's limit. Rebuild the page as the new planner would.
     limits = json.loads(routing.OUTPUT_LIMITS_PATH.read_text())
     del limits["models"]["claude-opus-5-6"]
     path = tmp_path / "output_limits.json"
     path.write_text(json.dumps(limits))
     monkeypatch.setattr(routing, "OUTPUT_LIMITS_PATH", path)
     current = catalog.parse(json.loads(Path(__file__).with_name("gateway_catalog.json").read_text()))
-    old = "claude:claude-opus-5-5"
-    current.models[old] = dataclasses.replace(current.models[old], status="deprecated", replacement=name)
     monkeypatch.setattr(catalog, "current", lambda conn=None: current)
-    assert current.models[name].served()["coding_output_limit"] is None
+    assert current.models[name].served()["coding_output_limit"] == 64_000
 
     save = client.put(MODELS, json={"document": edited})
-    rollback = client.post(f"{MODELS}/rollback", json={"version": 2})
-    swap = client.post(REPLACE, json={"replacements": {old: name}})
-    assert save.status_code == rollback.status_code == swap.status_code == 422
-    assert "tier easy uses" in save.text and "no coding output limit" in save.text
-    assert rollback.json() == save.json()
-    assert f"{old}: {name} has no coding output limit" in swap.text
-    assert client.get(MODELS).json()["version"] == 3
+
+    assert save.status_code == 200, save.text
+    assert f"harness:pi-lean/{name}" in save.json()["document"]["router"]["tiers"][0]["models"]
+    assert routing.output_limit("claude-opus-5-6") == 64_000
 
 
 def test_save_and_make_active_cannot_lose_the_last_usable_model_of_any_kind(

@@ -119,13 +119,19 @@ def test_a_bad_output_limit_stops_the_worker_with_its_name(tmp_path, monkeypatch
         routing.validate()
 
 
-def test_file_only_tiers_cannot_use_the_default_output_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_tier_model_with_no_limit_of_its_own_starts_the_worker_and_is_sent_the_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model the gateway lists today has no number in output_limits.json yet. It can code at once: the worker
+    starts with it in a tier, and its run asks for the file's default, 64,000."""
     monkeypatch.setenv("MH_CONFIG_SOURCE", "file")
     tiers = json.loads((REPO_ROOT / "config" / "models.json").read_text())["router"]
     monkeypatch.setattr(routing, "_file_router", lambda: routing._versioned_router(1, json.dumps(tiers)))
+    shipped = json.loads((REPO_ROOT / "config" / "output_limits.json").read_text())
     path = tmp_path / "output_limits.json"
-    path.write_text(json.dumps({"default": 8192, "models": {}}))
+    path.write_text(json.dumps({"default": shipped["default"], "models": {}}))
     monkeypatch.setattr(routing, "OUTPUT_LIMITS_PATH", path)
 
-    with pytest.raises(routing.CandidateError, match=r"tier easy: set a limit for .* in output_limits\.json"):
-        routing.validate()
+    assert any(line.startswith("tier easy: ") for line in routing.validate())
+    unnamed = HarnessRequest(run_id="r", prompt="p", candidate=replace(_candidate(), model="new-today"))
+    assert run_body(unnamed, "k")["max_output_tokens"] == 64_000

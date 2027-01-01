@@ -177,9 +177,8 @@ def test_a_retirement_blocks_new_uses_including_a_tier_and_classifier_but_keeps_
     document["router"]["classifier"] = {"engine": "claude", "model": "claude-opus-4-1"}
     document["router"]["tiers"][0]["models"].append(f"harness:pi-lean/{retired}")
     reasons = ai_models.check(document, OTHERS, before)
-    assert len(reasons) == 4
+    assert len(reasons) == 3
     assert sum("no longer runs" in r and "gateway suggests claude:claude-opus-5" in r for r in reasons) == 3
-    assert any(r.startswith("tier standard") and "no coding output limit" in r for r in reasons)
     assert any(r.startswith("Write goals and issues") for r in reasons)
     assert any(r.startswith("the classifiers") for r in reasons)
     assert any(r.startswith("tier standard") for r in reasons)
@@ -290,23 +289,19 @@ def test_an_embedding_model_in_a_coding_tiers_list_is_refused():
     assert any("tier standard" in r and "openai:text-embedding-3-small" in r for r in reasons)
 
 
-def test_a_new_text_model_needs_its_own_limit_only_for_coding(model_catalog: catalog.Catalog) -> None:
+def test_a_new_text_model_with_no_limit_of_its_own_can_code(model_catalog: catalog.Catalog) -> None:
+    """A model config/output_limits.json does not name runs on the default, so a tier takes it like any job."""
     source = model_catalog.models["claude:claude-opus-5-6"]
     assert source.coding_output_limit == 64000
     name = "claude:future"
-    model_catalog.models[name] = replace(source, name=name, model="future", coding_output_limit=None)
+    model_catalog.models[name] = replace(source, name=name, model="future")
     document = made()
     document["allowed"].append(name)
     document["jobs"]["report"]["models"] = [name]
-    assert ai_models.check(document, OTHERS) == []
-    assert name in ai_models.known_for(ai_models.BY_KEY["report"])
-    assert name not in ai_models.known_for_tiers()
-    assert name not in ai_models.page(model_catalog)["router_known"]["tiers"]
-
     document["router"]["tiers"][0]["models"].append(f"harness:pi-lean/{name}")
-    assert ai_models.check(document, OTHERS) == [
-        "tier standard uses claude:future, which has no coding output limit. Pick another model."
-    ]
+
+    assert ai_models.check(document, OTHERS) == []
+    assert name in ai_models.page(model_catalog)["router_known"]["tiers"]
 
 
 @pytest.mark.parametrize("blank", ["", "  "])

@@ -203,7 +203,7 @@ def parse(document: Any, read_at: datetime | None = None) -> Catalog:
     except ValidationError as err:
         raise BadCatalog("The gateway returned an invalid model catalog. Check the gateway version.") from err
     listed = {(e.capability, e.engine): e for e in answer.engines}
-    _, coding_limits = routing.output_limits()
+    default_limit, own_limits = routing.output_limits()
     engines = []
     models: dict[str, Model] = {}
     for e in answer.engines:
@@ -245,7 +245,8 @@ def parse(document: Any, read_at: datetime | None = None) -> Catalog:
                         description_url=row.description_url,
                     )
                 if kind == "completions":
-                    row = replace(row, coding_output_limit=coding_limits.get(entry.model))
+                    # The limit a run sends: the model's own number, else the default.
+                    row = replace(row, coding_output_limit=own_limits.get(entry.model, default_limit))
                 # Keep unpriced text visible to alerts, but never offer it through a second use as a classifier.
                 seen.add(kind)
                 if old := models.get(row.name):

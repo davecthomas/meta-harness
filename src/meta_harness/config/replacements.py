@@ -49,8 +49,6 @@ def _problem(choice: Model | None, providers: set[str], required: set[str]) -> s
     if choice.provider not in providers:
         return f"Turn on {choice.provider} in Allowed models first, or pick another model."
     if "coding" in required:
-        if choice.coding_output_limit is None or choice.coding_output_limit <= 0:
-            return f"{choice.name} has no coding output limit. Pick another model."
         required = (required - {"coding"}) | {"completions"}
     if not required.issubset(choice.kinds):
         return f"{choice.name} cannot do the same work. Pick another model."
