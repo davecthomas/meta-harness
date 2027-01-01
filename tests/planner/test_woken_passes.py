@@ -1,7 +1,6 @@
 """The planner's passes that events wake (passes.on, passes.every): what a request changed is acted on at once, with no
 wait for a timer."""
 
-import functools
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
