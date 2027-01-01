@@ -18,8 +18,8 @@ import asyncio
 import contextvars
 import logging
 import re
+import sys
 import uuid
-from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -29,8 +29,7 @@ from meta_harness import ai, clients, errors, owners, passes, shown
 from meta_harness import said as plain_words
 from meta_harness import work as works
 from meta_harness.outbound import findings as plain_lines
-from meta_harness.planner import membership
-from meta_harness.planner import goal_moves
+from meta_harness.planner import goal_moves, plan_view, things, things_work
 from meta_harness.planner import needs as needs_list
 from meta_harness.planner import talk_catalog, talk_form, talk_page
 from meta_harness.planner.goal_search import cosine
@@ -70,6 +69,10 @@ class Reads:
     plan: Callable[[str], dict]
     # The goals and tasks a text names, as the command palette's search finds them.
     search: Callable[[str], dict]
+    # The person's goals, ended ones too, each as every list shows it. None: only the open ones can be read.
+    every_goal: Callable[[], list[dict]] | None = None
+    # Each run of a task that ended, oldest first, as its page's Attempts tab reads them (task_attempts.recorded).
+    attempts: Callable[[str], list[dict]] | None = None
 
 
 @dataclass
@@ -89,6 +92,9 @@ class Session:
     # The page the person has open. Only the console's `page` frame sets it (talk.py), so it holds whatever a tool
     # speaks of.
     page: talk_page.Open = field(default_factory=talk_page.Open)
+    # The person's own time zone, such as "America/Chicago", as the console sent it when the conversation opened.
+    # "" until it is sent: a time is then written in the deployment's zone.
+    zone: str = ""
     # The goal and the task the conversation is on: the ones a tool last spoke of, or the ones on a page the person
     # opened since. A tool called with no name answers about these, so "it" needs no name.
     goal: str = ""
@@ -208,8 +214,16 @@ OPEN_PAGE = "open page"
 SCHEMA_NO_NAME = (
     "Call it with no name for the one the conversation is on: the one last spoken of, else the one on the person's "
     f"open page. The name `{OPEN_PAGE}` is always the one on the person's open page, and a task's page has its goal "
-    "too. The name `most recent started` is the person's open one that started last, `most recent created` is the one "
-    "created last, and `most recent` is the one that started last, else the one created last."
+    "too. The name `most recent` is the newest, finished or not: the goal that started last, or was created last if it "
+    "has not started, and the task whose status changed last. `most recent started` is the one that started last, and "
+    "`most recent created` the one created last."
+)
+# What a card adds to an answer about one goal, one plan or one task (things.card).
+SCHEMA_CARD = (
+    "`when` is {when}. `parts` holds {parts}: for each kind that has any, how many there are and the newest, each with "
+    "where it stands and when. `more` in place of a count says there are, or may be, more than it names. A part marked "
+    "`unread` could not be read just now, so say that and not that it has none. "
+    "`page` is the id of the page that shows it, which `open` takes."
 )
 # How a call names a goal or a task it is about.
 CALLED_GOAL, CALLED_TASK = (
@@ -226,18 +240,29 @@ NEEDS_SCHEMA = _schema(
 GOALS_SCHEMA = _schema("goals", "The person's open goals: each one's title and where it stands.")
 GOAL_SCHEMA = _schema(
     "goal",
-    f"One goal: where it stands, its tasks by stage, what it has cost and what it needs from the person. {SCHEMA_NO_NAME}",
+    "One goal: where it stands, its tasks by stage, what it has cost and what it needs from the person. "
+    + SCHEMA_CARD.format(
+        when="when it started, or when it was created if it has not", parts="its newest tasks, finished ones too"
+    )
+    + f" {SCHEMA_NO_NAME}",
     name=CALLED_GOAL,
 )
 PLAN_SCHEMA = _schema(
     "plan",
-    f"One goal's plan: its tasks by title, its figures, what it asks now and its review's open findings. {SCHEMA_NO_NAME}",
+    "One goal's plan: its tasks by title, new ones and picked issues alike, its figures, what it asks now and its "
+    "review's open findings. `when` is when its newest version was saved or approved. `page` is the id of the page "
+    f"that shows it, which `open` takes. {SCHEMA_NO_NAME}",
     name=CALLED_GOAL,
 )
 TASK_SCHEMA = _schema(
     "task",
-    f"One task: where it stands and why, whether it has a pull request, what it has cost and what it needs from the "
-    f"person. {SCHEMA_NO_NAME}",
+    "One task: where it stands and why, whether it has a pull request, what it has cost and what it needs from the "
+    "person. "
+    + SCHEMA_CARD.format(
+        when="when its status last changed",
+        parts="the runs that ended, its pull request, its checks and its reviews",
+    )
+    + f" {SCHEMA_NO_NAME}",
     name=CALLED_TASK,
 )
 
@@ -352,30 +377,39 @@ RECENT = ("most recent started", "most recent created", "most recent")
 
 def _start(kind: str, one: dict) -> str:
     """When a goal or a task started, or "" if it has not. A task has started once it is past queued. Its
-    work_began_at is set only by a send-back, so a first run falls back to the row's other times."""
+    work_began_at is set only by a send-back, so a first run falls back to the row's other times.
+
+    A task's row does not say when its first run began, so finished tasks go by when each was created. Nor does it say
+    whether a canceled one ever ran: one with no pull request and no send-back counts as never started, which is how
+    a canceled goal leaves the tasks that were still queued."""
     if kind == "goal":
         return str(one.get("started_at") or "")
     if shown.stage(one) == shown.QUEUED:
         return ""
-    return str(one.get("work_began_at") or one.get("updated_at") or one.get("created_at") or "")
+    if one.get("status") == "canceled" and not one.get("pr_url") and not one.get("work_began_at"):
+        return ""
+    # A task that ended last changed as it ended, so when it was created is closer to its start.
+    began = one.get("created_at") if _ended(kind, one) else one.get("updated_at") or one.get("created_at")
+    return str(one.get("work_began_at") or began or "")
 
 
 async def _most_recent(session: Session, kind: str, which: str) -> tuple[dict | None, dict[str, Any] | None]:
-    """The person's open goal or task that started last, was created last, or both in that order, from the rows
-    the goal list and the task list serve them. Another person's row is never in those lists."""
+    """The person's newest goal or task, finished or not: the first its kind's row finds (planner/things.py), or the one
+    that started or was created last. Another person's row is never in the lists these are read from."""
     if kind == "goal":
-        rows = await asyncio.to_thread(reads(session).goals)
+        reads(session)
+    if which == "most recent":
+        found = await things.row(kind).found(session, goal="", task="", which="", most=1)
+        pick = {"id": found[0]["id"], "title": found[0]["name"]} if found else None
     else:
-        rows = await asyncio.to_thread(session.tasks.list, None, None, None)
-    rows = [one for one in rows if not _ended(kind, one)]
-    created = "created_at"
-    pick = None
-    if which != "most recent created":
-        pick = max((one for one in rows if _start(kind, one)), key=lambda one: _start(kind, one), default=None)
-    if pick is None and which != "most recent started":
-        pick = max((one for one in rows if one.get(created)), key=lambda one: str(one[created]), default=None)
+        rows = await asyncio.to_thread(things_work.goal_rows if kind == "goal" else things_work.task_rows, session)
+        at = {
+            one["id"]: _start(kind, one) if which.endswith("started") else str(one.get("created_at") or "")
+            for one in rows
+        }
+        pick = max((one for one in rows if at[one["id"]]), key=lambda one: at[one["id"]], default=None)
     if pick is None:
-        return None, {"found": 0, "tell": f"No open {kind} fits that. Ask the person which {kind} they mean."}
+        return None, {"found": 0, "tell": f"No {kind} fits that. Ask the person which {kind} they mean."}
     return pick, None
 
 
@@ -400,6 +434,18 @@ def _standing(goal: dict) -> dict[str, Any]:
     }
 
 
+async def _card(
+    session: Session, kind: str, one: dict[str, Any], known: dict[str, list[dict[str, Any]]] | None = None
+) -> dict[str, Any]:
+    """What a page shows beside the answer about this goal, plan or task (things.card), with a page named only when the
+    person may open it, so `open` takes each one this names."""
+    told = await things.card(session, kind, one, most=MOST, known=known)
+    for each in (told, *told["parts"]):
+        if "page" in each and not page_of(session, each["page"]):
+            del each["page"]
+    return told
+
+
 async def goals(session: Session, given: dict[str, Any]) -> dict[str, Any]:
     """The person's open goals, newest first: how many, and the first few by title with where each stands."""
     found = await asyncio.to_thread(reads(session).goals)
@@ -407,37 +453,44 @@ async def goals(session: Session, given: dict[str, Any]) -> dict[str, Any]:
 
 
 async def goal(session: Session, given: dict[str, Any]) -> dict[str, Any]:
-    """One goal: where it stands, its tasks by stage, what it has cost and what it needs from the person."""
+    """One goal: where it stands, its tasks by stage, what it has cost and what it needs from the person, with the card
+    its page shows (things.card)."""
     one, instead = await meant(session, given, "goal")
     if one is None:
         return instead or {}
     row = await asyncio.to_thread(reads(session).goal, one["id"])
-    its_tasks = await asyncio.to_thread(
-        membership.current, await asyncio.to_thread(session.tasks.list, None, row["id"], None)
+    its_tasks, asked = await passes.together(
+        things_work.tasks(session, goal=row["id"], most=sys.maxsize), _needs_of(session, goal=row["id"])
     )
-    asked = await _needs_of(session, goal=row["id"])
     session.on(goal=row["id"])
     stands = _standing(row)
     note(Found("goal", str(row["id"]), stands["title"]))
     return {
         **stands,
-        "tasks": dict(Counter(shown.stage(task) for task in its_tasks)),
+        "tasks": things_work.by_stage(its_tasks),
         "cost_usd": row.get("cost_usd"),
         "budget_usd": None if row.get("max_usd") is None else str(row["max_usd"]),
         "needs_count": len(asked),
         "needs": asked[:1],
+        **await _card(session, "goal", things_work.goal_thing(row), {"task": its_tasks}),
     }
 
 
 async def plan(session: Session, given: dict[str, Any]) -> dict[str, Any]:
-    """One goal's plan: its tasks by title, its figures, what it asks now and its review's open findings."""
+    """One goal's plan: its tasks by title, its figures, what it asks now and its review's open findings, with the card
+    its page shows (things.card)."""
     one, instead = await meant(session, given, "goal")
     if one is None:
         return instead or {}
     note(await titled(session, "goal", one))
-    served = await asyncio.to_thread(reads(session).plan, one["id"])
+    served, newest = await passes.together(
+        asyncio.to_thread(reads(session).plan, one["id"]),
+        passes.part(
+            "talk: when a plan last changed",
+            lambda: things.row("plan").found(session, goal=one["id"], task="", which="", most=1),
+        ),
+    )
     session.on(goal=one["id"])
-    drafts = (served.get("plan") or {}).get("drafts") or []
     if not served.get("plan"):
         decision = served.get("decision") or {}
         found = {"plan": None, "says": decision.get("says") or "This goal has no plan."}
@@ -445,9 +498,12 @@ async def plan(session: Session, given: dict[str, Any]) -> dict[str, Any]:
         return {**found, "steps": decision["steps"]} if decision.get("steps") else found
     glance, decision = served.get("glance") or {}, served.get("decision") or {}
     findings = [f for f in (served.get("review") or {}).get("findings") or [] if f.get("status") == "open"]
+    # The tasks the Plan page counts: the new ones, and the issues the plan takes as they are.
+    its_tasks = plan_view.tasks_of(served["plan"])
+    version = newest[0] if newest else {"goal_id": one["id"], "task_id": ""}
     return {
-        "task_count": len(drafts),
-        "tasks": [str(draft.get("title") or "") for draft in drafts[:MOST]],
+        "task_count": len(its_tasks),
+        "tasks": [str(each.get("title") or "") for each in its_tasks[:MOST]],
         "may_spend_usd": glance.get("may_spend_usd"),
         "budget_usd": glance.get("budget_usd"),
         "open_questions": glance.get("open_questions") or 0,
@@ -455,6 +511,7 @@ async def plan(session: Session, given: dict[str, Any]) -> dict[str, Any]:
         "can": [str(button.get("label") or "") for button in decision.get("buttons") or []],
         "open_findings": len(findings),
         "findings": [plain_lines.brief(f, str(f.get("says") or f.get("title") or "")) for f in findings[:MOST]],
+        **await _card(session, "plan", version),
     }
 
 
@@ -481,12 +538,14 @@ async def _cost(session: Session, row: dict[str, Any]) -> str | None:
 
 async def task(session: Session, given: dict[str, Any]) -> dict[str, Any]:
     """One task: where it stands and why, whether it has a pull request, what it has cost and what it needs from the
-    person."""
+    person, with the card its page shows (things.card)."""
     one, instead = await meant(session, given, "task")
     if one is None:
         return instead or {}
     row = await asyncio.to_thread(session.tasks.get, one["id"])
-    asked, cost = await passes.together(_needs_of(session, task=row["id"]), _cost(session, row))
+    asked, cost, card = await passes.together(
+        _needs_of(session, task=row["id"]), _cost(session, row), _card(session, "task", things_work.task_thing(row))
+    )
     session.on(goal=str(row.get("goal_id") or ""), task=row["id"])
     note(Found("task", str(row["id"]), str(row.get("title") or "")))
     return {
@@ -498,6 +557,7 @@ async def task(session: Session, given: dict[str, Any]) -> dict[str, Any]:
         "cost_usd": cost,
         "needs_count": len(asked),
         "needs": asked[:1],
+        **card,
     }
 
 
@@ -663,6 +723,19 @@ def _returns(session: Session, answers: list[dict[str, Any]], by_words: bool = F
         if "id" in answer:
             session.found.add(str(answer["id"]))
             (session.by_words.add if by_words else session.by_words.discard)(str(answer["id"]))
+
+
+def page_of(session: Session, page: str) -> str:
+    """The id of a console page an answer may name: the page's own id when the console listed it for this
+    conversation and the person may open it, else "". The id is noted, so `open` takes it."""
+    if not page or session.catalog is None:
+        return ""
+    admin = works.current().is_admin
+    for one in session.catalog.entries(session.conversation):
+        if one.get("id") == page and _kind(one) == "page" and _may_use(one, admin):
+            _returns(session, [{"id": page}])
+            return page
+    return ""
 
 
 async def find(session: Session, given: dict[str, Any]) -> dict[str, Any]:

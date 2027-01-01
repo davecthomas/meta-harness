@@ -134,10 +134,11 @@ def changes(conn: psycopg.Connection, goal_id: str, plan: dict) -> dict[str, Any
 
 def tasks_of(plan: dict) -> list[dict[str, Any]]:
     """Every task the plan runs: its new drafts, and each picked issue it keeps and runs as it is. A kept
-    issue is given the repo and size of the issue the plan was made over, and the issues it waits on."""
+    issue is given the title, repo and size of the issue the plan was made over, and the issues it waits on."""
     by_ref = {str(i.get("ref")): i for i in plan.get("issues") or []}
     kept = [
         {
+            "title": (by_ref.get(item["ref"]) or {}).get("title") or "",
             "repo": (by_ref.get(item["ref"]) or {}).get("repo") or "",
             "size": (by_ref.get(item["ref"]) or {}).get("size") or "",
             "depends_on": item.get("depends_on") or [],

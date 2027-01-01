@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { NotSent } from "../../action";
 import { ApiError, KINDS, retries } from "../../client";
+import { viewerZone } from "../../display";
 import { fakeTime, pass } from "../../testClock";
 import { LAST_FRAME_MS, talkAddress, type Barred } from "./conversation";
 import { fakeTalk, PCM, STARTED } from "./fakeTalk";
@@ -15,7 +16,7 @@ test("a press opens the socket on the edge's address with the ticket as its firs
   expect(conversation.shown().state).toBe("opening");
   const socket = await open();
   expect(socket.address).toBe("wss://edge.test/v1/me/talk");
-  expect(texts(socket.sent)).toEqual([{ type: "ticket", ticket: "ticket-1" }, { type: "pages", pages: [] }]);
+  expect(texts(socket.sent)).toEqual([{ type: "ticket", ticket: "ticket-1" }, { type: "pages", pages: [], zone: viewerZone() }]);
   socket.hears.frame(STARTED);
   expect(conversation.shown().state).toBe("listening");
   expect(sounds[0].listening?.rate).toBe(16000);
@@ -289,6 +290,20 @@ test("Muxxy is told the pages the console can open right after the ticket, and n
   await vi.waitFor(() => expect(sockets).toHaveLength(2));
   sockets[1].hears.open();
   expect(texts(sockets[1].sent).map((frame) => frame.type)).toEqual(["ticket", "pages", "page"]);
+});
+
+test("Muxxy is told the viewer's time zone once on every socket opened, in the pages frame", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { conversation, sockets, open } = fakeTalk();
+  conversation.page({ address: "/", title: "Overview" });
+  conversation.press();
+  const first = await open();
+  first.hears.closed();
+  await vi.waitFor(() => expect(sockets).toHaveLength(2));
+  sockets[1].hears.open();
+  for (const socket of sockets) {
+    expect(texts(socket.sent).filter((frame) => "zone" in frame).map((frame) => [frame.type, frame.zone])).toEqual([["pages", viewerZone()]]);
+  }
 });
 
 test("the console sends no commands frame and ignores a run frame, however the conversation goes", async () => {

@@ -37,17 +37,23 @@ test("each conversation lists what Muxxy understood in order, and marks what did
           { at: "2026-12-13T18:05:20+00:00", ended: "refused", says: "Understood: Merge the task's pull request, 'Export'. Not run: Two checks are still running." },
         ],
       },
-      { conversation: "a", lines: [{ at: "2026-12-12T18:05:00+00:00", ended: "answered", says: "Understood a question about your goals, and answered it." }] },
+      {
+        conversation: "a",
+        lines: [
+          { at: "2026-12-12T18:05:00+00:00", ended: "answered", says: "Understood a question about your goals, and answered it." },
+          { at: "2026-12-12T18:05:30+00:00", ended: "missed", says: "Understood a question about what Muxxy can do for you. Found nothing." },
+        ],
+      },
     ],
   });
   const conversations = await screen.findAllByTestId("understood-conversation");
   expect(asked).toEqual(["/v1/me/talk/log"]);
   expect(conversations.map((one) => [...one.querySelectorAll("[data-ended]")].map((line) => line.textContent))).toEqual([
     ["Understood: Pause the goal, 'Export button'. Done.", "Understood: Merge the task's pull request, 'Export'. Not run: Two checks are still running."],
-    ["Understood a question about your goals, and answered it."],
+    ["Understood a question about your goals, and answered it.", "Understood a question about what Muxxy can do for you. Found nothing."],
   ]);
   expect(conversations[0].textContent).toContain("Dec 13, 2026");
-  expect([...document.querySelectorAll("[data-ended]")].map((line) => line.querySelector("svg") !== null)).toEqual([false, true, false]);
+  expect([...document.querySelectorAll("[data-ended]")].map((line) => line.querySelector("svg") !== null)).toEqual([false, true, false, true]);
 });
 
 test("someone who has never talked with Muxxy has no section", async () => {

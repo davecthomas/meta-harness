@@ -1,10 +1,15 @@
 """What Muxxy can find out in a conversation about goals, plans and tasks: each tool answers from the planner's
 own reads, names nothing by an id, asks which when a name fits several, and offers what to say next."""
 
+import dataclasses
+
 import pytest
 
-from meta_harness import errors, said
-from meta_harness.planner import talk_tools
+from meta_harness import display, errors, said
+from meta_harness import work as works
+from meta_harness.planner import talk_actions, talk_catalog, talk_tools
+
+from .test_things import Events
 
 GOALS = [
     {"id": "g-1", "title": "Speed up the build", "status": "planning", "max_usd": 50, "cost_usd": "4.20",
@@ -124,6 +129,12 @@ async def test_goal_says_where_it_stands_its_tasks_its_cost_and_what_it_needs(se
         "needs_count": 1,
         # What it needs comes from the needs list, never from the goal's own fields.
         "needs": [{"key": "merge:t-1", "goal": "Export button", "about": "Add the button", "says": "It passed review.", "can": "Merge"}],
+        # What its page shows beside that: its newest tasks. The conversation has no list of pages to name one from.
+        "parts": [{"kind": "task", "count": 3, "newest": [
+            {"name": "Add the button", "says": "Add the button reached the merge step."},
+            {"name": "Fix the test", "says": "Fix the test is running."},
+            {"name": "Write the docs", "says": "Write the docs is waiting to start."},
+        ]}],
     }  # fmt: skip
     assert _no_id({k: v for k, v in answer.items() if k != "needs"})
     assert talk_tools.said_next(talk_tools.Session(None), "goal", answer, False) == [
@@ -171,6 +182,7 @@ async def test_plan_gives_its_tasks_figures_what_it_asks_and_its_open_findings(s
         "can": ["Approve the plan"],
         "open_findings": 2,
         "findings": ["Task 2 names no test.", "Nobody tests it."],
+        "parts": [],
     }
     assert session.goal == "g-1"
 
@@ -205,6 +217,8 @@ async def test_task_says_where_it_stands_and_what_it_needs_and_puts_the_conversa
         "cost_usd": "1.25",
         "needs_count": 1,
         "needs": [{"key": "merge:t-1", "goal": "Export button", "about": "Add the button", "says": "It passed review.", "can": "Merge"}],
+        # Nothing is recorded of its runs, its pull request, its checks or its reviews.
+        "parts": [],
     }  # fmt: skip
     assert (session.goal, session.task) == ("g-2", "t-1")
     # "This goal" after a task is the task's goal.
@@ -305,28 +319,38 @@ def _dated(session, monkeypatch, goals, tasks=()):
     monkeypatch.setattr(Tasks, "get", lambda self, task_id: next(dict(t) for t in tasks if t["id"] == task_id))
 
 
+def _at(day: str) -> str:
+    return f"2025-{day}T12:00:00+00:00"
+
+
 DATED = [
-    {"id": "g-a", "title": "Old and begun", "status": "active", "created_at": "2025-01-01", "started_at": "2025-03-01"},
-    {"id": "g-b", "title": "Newly begun", "status": "active", "created_at": "2025-02-01", "started_at": "2025-04-01"},
-    {"id": "g-c", "title": "Just made", "status": "planning", "created_at": "2025-05-01", "started_at": None},
-    {"id": "g-d", "title": "Done one", "status": "canceled", "created_at": "2025-06-01", "started_at": "2025-06-02"},
+    {"id": "g-a", "title": "Old and begun", "status": "active", "created_at": _at("01-01"), "started_at": _at("03-01")},
+    {"id": "g-b", "title": "Newly begun", "status": "active", "created_at": _at("02-01"), "started_at": _at("04-01")},
+    {"id": "g-c", "title": "Just made", "status": "planning", "created_at": _at("05-15"), "started_at": None},
+    {"id": "g-d", "title": "Done one", "status": "canceled", "created_at": _at("05-01"), "started_at": _at("06-02")},
 ]  # fmt: skip
 
 
 @pytest.mark.parametrize(
     ("name", "title"),
     [
-        ("most recent started", "Newly begun"),
+        ("most recent started", "Done one"),
         ("most recent created", "Just made"),
-        ("most recent", "Newly begun"),
-        ("Most Recent", "Newly begun"),
+        ("most recent", "Done one"),
+        ("Most Recent", "Done one"),
     ],
 )
-async def test_most_recent_finds_the_persons_open_goal_by_when_it_started_or_was_made(
-    session, monkeypatch, name, title
-):
+async def test_most_recent_finds_the_persons_newest_goal_finished_or_not(session, monkeypatch, name, title):
     _dated(session, monkeypatch, DATED)
     assert (await talk_tools.goal(session, {"name": name}))["title"] == title
+
+
+async def test_most_recent_reads_ended_goals_from_the_list_that_has_them(session, monkeypatch):
+    _dated(session, monkeypatch, DATED)
+    session.reads = dataclasses.replace(
+        session.reads, goals=lambda: [dict(goal) for goal in DATED[:3]], every_goal=lambda: [dict(g) for g in DATED]
+    )
+    assert (await talk_tools.goal(session, {"name": "most recent"}))["title"] == "Done one"
 
 
 async def test_most_recent_falls_back_to_created_and_never_finds_another_persons_goal(session, monkeypatch):
@@ -341,17 +365,139 @@ async def test_most_recent_falls_back_to_created_and_never_finds_another_persons
     assert none["found"] == 0
 
 
-async def test_most_recent_task_reads_the_persons_open_tasks(session, monkeypatch):
+async def test_most_recent_started_and_created_read_the_persons_tasks_finished_ones_too(session, monkeypatch):
     tasks = [
-        {"id": "t-a", "title": "Early", "status": "running", "created_at": "2025-01-01", "work_began_at": "2025-02-01"},
-        {"id": "t-b", "title": "Late", "status": "running", "created_at": "2025-03-01", "work_began_at": "2025-02-05"},
-        {"id": "t-e", "title": "First run", "status": "running", "created_at": "2025-02-20", "work_began_at": None, "updated_at": "2025-02-21"},
-        {"id": "t-c", "title": "Queued", "status": "queued", "created_at": "2025-04-01", "work_began_at": None},
-        {"id": "t-d", "title": "Over", "status": "canceled", "created_at": "2025-05-01", "work_began_at": "2025-05-02"},
+        {"id": "t-a", "title": "Early", "status": "running", "created_at": _at("01-01"), "work_began_at": _at("02-01")},
+        {"id": "t-b", "title": "Late", "status": "running", "created_at": _at("03-01"), "work_began_at": _at("02-05")},
+        {"id": "t-e", "title": "First run", "status": "running", "created_at": _at("02-20"), "work_began_at": None, "updated_at": _at("02-21")},
+        {"id": "t-c", "title": "Queued", "status": "queued", "created_at": _at("04-01"), "work_began_at": None},
+        # A deploy's own task is in no list the person reads.
+        {"id": "t-s", "title": "Smoke", "status": "closed", "created_at": _at("09-01"), "work_began_at": _at("09-01"), "task_type": "smoke"},
     ]  # fmt: skip
     _dated(session, monkeypatch, [], tasks)
     assert (await talk_tools.task(session, {"name": "most recent started"}))["title"] == "First run"
     assert (await talk_tools.task(session, {"name": "most recent created"}))["title"] == "Queued"
+    over = {
+        "id": "t-d",
+        "title": "Over",
+        "status": "canceled",
+        "created_at": _at("05-01"),
+        "work_began_at": _at("05-02"),
+    }
+    _dated(session, monkeypatch, [], [*tasks, over])
+    assert (await talk_tools.task(session, {"name": "most recent started"}))["title"] == "Over"
+    assert (await talk_tools.task(session, {"name": "most recent created"}))["title"] == "Over"
+    # A task canceled while it was queued never started, though it was created after the one that merged.
+    ended = [
+        {"id": "t-1", "title": "Merged", "status": "closed", "created_at": _at("12-01"), "work_began_at": None, "pr_url": "https://example.test/pr/1"},
+        {"id": "t-2", "title": "Never ran", "status": "canceled", "created_at": _at("12-02"), "work_began_at": None, "pr_url": None},
+    ]  # fmt: skip
+    _dated(session, monkeypatch, [], ended)
+    assert (await talk_tools.task(session, {"name": "most recent started"}))["title"] == "Merged"
+    assert (await talk_tools.task(session, {"name": "most recent created"}))["title"] == "Never ran"
+
+
+# The one whose status changed last was neither made, begun nor updated last.
+FINISHED = [
+    {"id": "t-a", "title": "Merged last", "status": "closed", "created_at": _at("01-01"), "work_began_at": _at("01-02"),
+     "updated_at": _at("06-02"), "status_changed_at": _at("06-02")},
+    {"id": "t-b", "title": "Failed first", "status": "failed", "created_at": _at("03-01"), "work_began_at": _at("03-02"),
+     "updated_at": _at("06-09"), "status_changed_at": _at("04-01")},
+    {"id": "t-c", "title": "Canceled", "status": "canceled", "created_at": _at("02-01"), "work_began_at": None,
+     "updated_at": _at("05-01"), "status_changed_at": _at("05-01")},
+]  # fmt: skip
+RETRY = {
+    "id": "POST /v1/tasks/{task_id}/retry",
+    "method": "POST",
+    "path": "/v1/tasks/{task_id}/retry",
+    "says": "Sends the task back to the queue to run again.",
+    "phrases": ["retry the task"],
+    "takes": {"task_id": {"kind": "task"}},
+    "changes": True,
+}
+ANA = works.Work.as_user("ana@example.test", role="user")
+
+
+async def test_with_every_task_finished_most_recent_is_the_one_whose_status_changed_last(session, monkeypatch):
+    _dated(session, monkeypatch, [], FINISHED)
+    session.zone = "America/Chicago"
+    answer = await talk_tools.task(session, {"name": "most recent"})
+    assert (answer["title"], answer["stage"]) == ("Merged last", "done")
+    assert answer["when"] == display.day_time(_at("06-02"), zone="America/Chicago")
+
+
+async def test_a_retry_of_the_most_recent_is_asked_of_the_task_a_question_finds(session, monkeypatch):
+    _dated(session, monkeypatch, [], FINISHED)
+    sent: list[str] = []
+
+    class Service:
+        def call(self, work: object, method: str, path: str, query: object = None, body: object = None) -> dict:
+            sent.append(path)
+            return {}
+
+    session.catalog = talk_catalog.Catalog({"tasks": lambda: {"hash": "h", "entries": [RETRY]}})
+    session.catalog.refresh()
+    session.found, session.services = {RETRY["id"]}, {"tasks": Service()}
+
+    async def show(kind: str, **fields: object) -> None:
+        """The console's side, which draws nothing here."""
+
+    console = talk_actions.Console(show)
+    console.speaks("Retry the most recent task")
+    given = {"id": RETRY["id"], "task": "most recent"}
+    question = (await talk_actions.do(session, console, ANA, given, talk_tools.Took()))[0]["ask"]
+    assert question["about"] == (await talk_tools.task(session, {"name": "most recent"}))["title"] == "Merged last"
+    console.speaks("Yes")
+    await talk_actions.do(session, console, ANA, {"id": question["id"]}, talk_tools.Took())
+    assert sent == ["/v1/tasks/t-a/retry"]
+
+
+async def test_a_plan_of_picked_issues_alone_counts_them_as_its_tasks(session):
+    picked = {
+        "drafts": [],
+        "issues": [{"ref": "acme/web#1", "title": "Cache the build"}, {"ref": "acme/web#2", "title": "Split the job"}],
+        "items": [{"ref": "acme/web#1", "decision": "keep"}, {"ref": "acme/web#2", "decision": "keep"}],
+    }
+    session.reads = dataclasses.replace(session.reads, plan=lambda goal_id: {"plan": picked})
+    answer = await talk_tools.plan(session, {"name": "Speed up the build"})
+    assert (answer["task_count"], answer["tasks"]) == (2, ["Cache the build", "Split the job"])
+
+
+@pytest.mark.parametrize("closed", [None, {"may_open": False}], ids=["not listed", "may not open"])
+async def test_an_answer_names_only_a_page_the_person_may_open(session, closed):
+    goal = {
+        "id": "page:/goals/:goal",
+        "kind": "page",
+        "label": "A goal",
+        "says": "One goal.",
+        "address": "/goals/:goal",
+    }
+    task = {
+        "id": "page:/tasks/:task",
+        "kind": "page",
+        "label": "A task",
+        "says": "One task.",
+        "address": "/tasks/:task",
+    }
+    session.catalog = talk_catalog.Catalog({})
+    session.catalog.set_pages(session.conversation, [goal | {"may_open": True}, *([task | closed] if closed else [])])
+    with ANA.run():
+        answer = await talk_tools.goal(session, {"name": "Export button"})
+    assert answer["page"] == goal["id"] and goal["id"] in session.found
+    # The tasks are said, and the page they would open is not.
+    assert [part["kind"] for part in answer["parts"]] == ["task"] and "page" not in answer["parts"][0]
+    assert task["id"] not in session.found
+
+
+@pytest.mark.parametrize(("events", "day"), [(1, "03"), (2, "04")], ids=["saved", "then approved"])
+async def test_a_plan_says_when_it_was_last_saved_or_approved(session, events, day):
+    told = (
+        ("plan_saved", "", "03T10:00", {"goal_id": "g-1", "version": 1, "source": "planned", "drafts": 2}),
+        ("plan_approved", "", "04T10:00", {"goal_id": "g-1", "version": 1, "issues": []}),
+    )
+    session.events, session.zone = Events(*told[:events]), "America/Chicago"
+    answer = await talk_tools.plan(session, {"name": "Speed up the build"})
+    assert answer["when"] == display.day_time(f"2026-12-{day}T10:00:00+00:00", zone="America/Chicago")
 
 
 async def test_goals_marks_a_system_health_goal(session):

@@ -271,6 +271,11 @@ async def test_each_way_a_question_ends_is_one_sentence_for_the_person(session):
     assert (await asked("page", {})).says == "Understood a question about the page you have open, and answered it."
     line = await asked("goal", {"name": "Export"})
     assert line.says == "Understood a question about a goal. Asked you for more."
+    line = await asked("find", {"what": "what the cafeteria serves"})
+    assert (line.ended, line.says) == (
+        "missed",
+        "Understood a question about what Muxxy can do for you. Found nothing.",
+    )
     line = await asked("launch", {})
     assert (line.tool, line.ended, line.says) == (
         "",
@@ -353,6 +358,27 @@ def test_the_log_serves_only_the_asking_persons_lines_by_conversation_newest_fir
                 "RETURNING id",
                 (BO_EMAIL, uuid.uuid4()),
             )
+
+
+@pytest.mark.parametrize(
+    ("tool", "result", "ended", "says"),
+    [
+        ("find", {"found": 0}, "missed", "Understood a question about what Muxxy can do for you. Found nothing."),
+        (
+            "find",
+            {"found": 1, "matches": [{"says": "Pauses a goal."}]},
+            "answered",
+            "Understood a question about what Muxxy can do for you, and answered it.",
+        ),
+        # A name that fits no goal comes back as a question for the person.
+        ("goal", {"found": 0, "tell": "Ask."}, "unclear", "Understood a question about a goal. Asked you for more."),
+        # What a route answers may count something of its own.
+        ("ask", {"found": 0}, "answered", "Understood a question, and answered it."),
+    ],
+)
+def test_only_a_find_that_finds_nothing_ends_as_a_miss(tool: str, result: dict, ended: str, says: str) -> None:
+    line = talk_lines.called(str(uuid.uuid4()), tool, result, False, talk_tools.Took())
+    assert (line.tool, line.ended, line.says) == (tool, ended, says)
 
 
 @pytest.mark.parametrize(

@@ -117,6 +117,20 @@ def test_iso_text_and_a_time_with_no_zone_are_read_as_utc():
 
 
 @pytest.mark.parametrize("locale", ["en-US", "de-DE"])
+def test_a_day_and_a_time_read_as_a_person_says_when(locale):
+    def said(now: dt.datetime) -> str:
+        return display.day_time(MOMENT, now=now, locale=locale)
+
+    time = display.time(MOMENT, locale=locale)
+    assert said(MOMENT) == f"Today, {time}"
+    assert said(MOMENT + dt.timedelta(days=1)) == f"Yesterday, {time}"
+    assert said(MOMENT + dt.timedelta(days=3)) == {"en-US": f"Dec 18, {time}", "de-DE": f"18. Dez., {time}"}[locale]
+    # The same moment is an hour later on the clock one time zone to the east.
+    assert display.day_time(MOMENT, now=MOMENT, locale="en-US", zone="America/New_York") == "Today, 4:04 PM"
+    assert display.day_time(MOMENT, now=MOMENT, locale="en-US", zone="America/Chicago") == "Today, 3:04 PM"
+
+
+@pytest.mark.parametrize("locale", ["en-US", "de-DE"])
 def test_a_day_reads_today_yesterday_or_its_date(locale):
     def day(now: dt.datetime) -> str:
         return display.day(MOMENT, now=now, locale=locale)

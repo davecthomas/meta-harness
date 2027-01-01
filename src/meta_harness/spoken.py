@@ -9,6 +9,7 @@ words then sit beside the route, and a change to the route changes them. `entrie
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import json
 import re
@@ -155,11 +156,33 @@ class Spoken:
                 raise BadEntry(f"asks_first names {name!r}, which is not in takes.", "Name an input the entry takes.")
 
 
+class Never(enum.Enum):
+    """Why nothing Muxxy says can hold what a closed route holds. These are the only three reasons."""
+
+    TOO_LONG = "Its text is too long to say, such as a diff, a file or a terminal. `open` shows it."
+    FORM = "It is a form's own data."
+    SETTINGS = "It is the person's own settings."
+
+
 @dataclass(frozen=True)
 class Unspoken:
-    """A route a person can call but should not use by voice. `why` is one sentence for a reader of the code."""
+    """A route a person can call but should not use by voice. `why` is one sentence for a reader of the code.
+
+    A GET of the planner or the task service also gives one of the two below. tests/test_spoken_routes.py fails one
+    that gives neither, unless it is in the test's list of those still to move.
+
+    answered_by: what Muxxy says in its place. It is a kind, by its name in `things.ROWS` (planner/things.py), such as
+    `task`, or a `Spoken` route, by its method and its path as declared, such as `GET /v1/tasks/{task_id}/reviews`.
+    never: why nothing Muxxy says can take its place.
+    """
 
     why: str
+    answered_by: str = ""
+    never: Never | None = None
+
+    def __post_init__(self) -> None:
+        if self.answered_by and self.never is not None:
+            raise BadEntry("A closed route gives both answered_by and never.", "Give the one that is true.")
 
 
 def route(entry: Spoken | Unspoken) -> dict[str, Any]:

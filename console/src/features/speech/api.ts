@@ -24,7 +24,7 @@ export interface Talk {
 // person's words.
 export interface TalkLine {
   at: string;
-  ended: "ran" | "asked" | "refused" | "failed" | "answered" | "unclear";
+  ended: "ran" | "asked" | "refused" | "failed" | "answered" | "unclear" | "missed";
   says: string;
 }
 

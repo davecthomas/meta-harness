@@ -3583,15 +3583,16 @@ The planner holds the conversation (`planner/talk.py`). A person's console opens
 runs under that person's own `Work`, so their key pays and each tool reads only what they may see.
 
 - **Frames.** Sound is bytes both ways. The console sends `pages` first (the pages it can open for the person),
-  then `text` (words typed, or a suggestion pressed), `page` (the page the person has open), `form` (that page's
-  form, null once it has none), `opened` and `filled` (what came of a page to open and a form to fill in) and
-  `end`. A `page` frame holds the page's `address` (its path, with `?tab=` for the open tab), its `title`, and
-  the ids of the `goal` and the `task` in its path. The planner sends `started` with the sample rates and the
-  time limit, then the gateway's own `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted` and
-  `turn_end` frames as they are, an `understood` frame for each thing Muxxy understood, `suggest` frames with
-  things to say, `ask` and `answered` around a question, `open` and `fill` for a page and a form, and last one
-  `ended` frame before it closes the socket. Each side ignores a frame it does not know, so an old console and a
-  new planner run side by side.
+  then `text` (words typed, or a suggestion pressed), `page` (the page the person has open), `form` (that
+  page's form, null once it has none), `opened` and `filled` (what came of a page to open and a form to fill
+  in) and `end`. A `page` frame holds the page's `address` (its path, with `?tab=` for the open tab), its
+  `title`, and the ids of the `goal` and the `task` in its path. The `pages` frame also holds the viewer's time
+  zone (`zone`, kept as `Session.zone`), so Muxxy can say a time as the console writes it. The planner sends
+  `started` with the sample rates and the time limit, then the gateway's own `transcript`,
+  `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as they are, an `understood`
+  frame for each thing Muxxy understood, `suggest` frames with things to say, `ask` and `answered` around a
+  question, `open` and `fill` for a page and a form, and last one `ended` frame before it closes the socket.
+  Each side ignores a frame it does not know, so an old console and a new planner run side by side.
 - **The person speaks first.** The planner sends the model no words of its own, so Muxxy says nothing until the
   person does. The console offers things to say about the open page meanwhile (What to say next, below).
 - **The open page** (`planner/talk_page.py`). The `pages` frame lists each page's address as a pattern, such as
@@ -3607,15 +3608,16 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
 - **Tools** (`planner/talk_tools.py`). The model says only what a tool returned. A tool is its schema, the
   coroutine that answers it and what it offers to say next, and a new one is an entry in `TOOLS`. Each answers
   from the planner's own reads as its pages are served them (`Reads`, which `planner/service.py` fills), so a
-  tool builds nothing of its own, and no answer holds an id, a link or a path.
+  tool builds nothing of its own. No answer holds a link or a path. The ids it holds are the ones a tool takes back: a
+  need's key, a found entry's id, and a `page`, which `open` takes.
 
   | Tool | Returns | From |
   |---|---|---|
   | `needs` | How many things need the person, and one of them: the first, or the one after the need the model names by its key. Its sentence as a page draws it and what it asks | `needs.gather` |
   | `goals` | The person's open goals, newest first: how many, and the first eight by title with where each stands | The goal list's rows |
-  | `goal` | One goal: where it stands, its tasks by stage, what it has cost, its budget and what it needs | The goal's row, its tasks, the needs list |
-  | `plan` | One goal's plan: its tasks by title, what it may spend, its open questions, what it asks now with its buttons' labels, and its review's open findings | The plan as its page shows it |
-  | `task` | One task: its stage, why it waits in the sentence its row serves, whether it has a pull request, what it has cost and what it needs | The Task API, the needs list |
+  | `goal` | One goal: where it stands, its tasks by stage, what it has cost, its budget and what it needs. `when` it started, or was created if it has not. Its newest tasks (`parts`) and its `page` | The goal's row, its tasks, the needs list |
+  | `plan` | One goal's plan: its tasks by title, new ones and picked issues alike. What it may spend, its open questions and its review's open findings. What it asks now, with its buttons' labels. `when` it was last saved or approved, and its `page` | The plan as its page shows it, the plan's events |
+  | `task` | One task: its stage, and why it waits in the sentence its row serves. Whether it has a pull request, what it has cost and what it needs. `when` its status last changed. Its runs that ended, pull request, checks and reviews (`parts`) and its `page` | The Task API, the needs list, the task's events |
   | `page` | The page the person has open and what it shows, the `task` or the `goal` tool's answer about the one on it, and what the person can ask, open and do there (`offers`) | The `page` frame, those tools, the catalog |
   | `find` | The entries that fit what the person wants, by meaning, or by words when no embedding can be made | The catalog |
 
@@ -3624,6 +3626,13 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   `page` gives the entries that take the page's own goal or task, up to 40: the questions first, then the pages, then
   the changes, those that run at once before the rest. `more` counts what is left out, which `find` still finds. A task's cost is the total its spend route adds up,
   and is left out for a person who may not see it.
+
+  `when`, `parts` and `page` are the answer's card (`things.card`, `planner/things.py`). That module holds a table with a
+  row for each kind of thing: how its newest ones are found, the kinds that belong to one, and the console page that
+  shows it. The finders are in `planner/things_work.py`. They read what has no list route from its newest events
+  (`planner/things_events.py`), and a task's runs as its Attempts tab does (`planner/task_attempts.py`). A part gives how
+  many there are and the newest few. It says `more` when it did not count them all, and `unread` when its read failed.
+  A part with none is left out.
 
   What a goal or a task needs comes from the needs list, never from its own fields. When the person has dealt
   with a need and it has left the list, "next" goes on from where that need stood. Every call is answered once:
@@ -3637,7 +3646,9 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   the open page. So "it" and "tell me more" need no name. The name `open page` always means
   the one on the open page, whatever Muxxy last spoke of: "this task" and "the one I have open" use it. A task's page
   has the task's goal too. When the open page shows no goal or task of that kind, the answer names the page and
-  Muxxy asks which one is meant. One function decides all of this for every tool (`talk_tools.meant`).
+  Muxxy asks which one is meant. The name `most recent` means the newest, finished or not, for a question and a change
+  alike: the goal that started last, or was created last if it has not started, and the task whose status changed last.
+  One function decides all of this for every tool (`talk_tools.meant`).
 - **A goal by voice** (`planner/talk_actions.py`). Muxxy creates a goal through the create route, as the person. One
   that gives only a description needs no repo named, since the route plans it from that and picks its repos ([Goal
   types](#goal-types)). When the route refuses for a reason the person can fix (a `YoursToFix` or a `SettingError`, or
@@ -3742,6 +3753,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   | `failed` | A tool failed, or the console said nothing in time |
   | `answered` | A tool answered, or Muxxy replied with no tool call |
   | `unclear` | The answer asked the person for more (`which` or `tell`) |
+  | `missed` | `find` found nothing |
 
   The planner works `ended` out from what the call returned to the model and from what it noted as it checked
   the call (a `Took`), never from a sentence. A reason is a sentence for the person, from the console, an error
