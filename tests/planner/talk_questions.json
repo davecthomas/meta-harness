@@ -32,6 +32,7 @@
     {"question": "What's new?", "tool": "look", "input": {}, "fact": {"things.0.says": "Task Add the button finished."}},
     {"question": "What happened with Speed up the build?", "tool": "look", "input": {"of": "Speed up the build"}, "fact": {"things.0.says": "PR acme/web#1 opened."}},
     {"question": "What is the newest goal from a document?", "tool": "look", "input": {"kind": "goal", "which": "spec"}, "fact": {"things.0.name": "Export button"}},
+    {"question": "Which goal is Add the button part of?", "tool": "look", "input": {"kind": "goal", "of": "Add the button"}, "fact": {"things.0.name": "Export button"}},
     {"question": "Which tasks are in review?", "tool": "look", "input": {"kind": "task", "which": "review"}, "fact": {"things.0.name": "Add a cache"}},
     {"question": "Which plan changed last?", "tool": "look", "input": {"kind": "plan"}, "fact": {"things.0.goal": "Speed up the build"}},
     {"question": "How did the last run go?", "tool": "look", "input": {"kind": "run"}, "fact": {"things.0.says": "It finished the work."}},
