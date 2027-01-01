@@ -68,7 +68,6 @@ function DemandTile({ demand, row, now }: { demand: VmDemand; row: ServersCost; 
 
 export function ScalePage() {
   usePageTitle("Scale and cost");
-  // Read again each minute, so a deploy's progress shows as it adds and removes servers.
   const { data: found, error, refreshing } = useData(api.costsScale());
   const [address] = useSearchParams();
   // Why GitHub started no deploy for the last press that asked for one, "" when it did.

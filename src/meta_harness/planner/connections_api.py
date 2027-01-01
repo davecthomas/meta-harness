@@ -74,8 +74,8 @@ def _served(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def register(app: FastAPI, operator: Callable[..., str], events: Events) -> None:
-    """Adds the routes of a person's connected apps. An app that connects, and one its person disconnects, is
-    recorded as that person's doing."""
+    """Adds the routes of a person's connected apps. An app that connects, one that is used for the first time, and one
+    its person disconnects, is recorded as that person's doing."""
 
     def run[T](what: Callable[..., T], *args: Any) -> T:
         with app.state.pool.connection() as conn:
@@ -115,6 +115,9 @@ def register(app: FastAPI, operator: Callable[..., str], events: Events) -> None
         """Whose the connection is and its app's name, when it still stands: `{owner, app}`, null when it does not."""
         _service_only()
         found = await asyncio.to_thread(run, connections.stands, connection_id)
+        if found and found.first_use:
+            # Settings says "Not used yet" until then.
+            events.emit("app_first_used", {"app": found.app, "connection": connection_id}, actor=found.owner)
         return {"owner": found.owner if found else None, "app": found.app if found else None}
 
     @app.post("/v1/connections/{connection_id}/goal", openapi_extra=spoken.route(EDGE_ONLY))

@@ -1,8 +1,7 @@
 import { Text } from "@mantine/core";
 import { IconGitMerge } from "@tabler/icons-react";
-import { api, type Task } from "../../api";
+import type { Task } from "../../api";
 import { CommandButton } from "../../components/CommandButton";
-import { useData } from "../../data";
 import { MERGES, offeredMoves } from "./TaskManagerPanel";
 import { useShownCommit } from "./shownChange";
 import { MERGE_SAYS, TASK } from "./taskCommands";
@@ -18,19 +17,10 @@ export function describe(action: "retry" | "merge" | "cancel" | "done", task: Ta
   return "Marks the task canceled. Its pull request stays open on GitHub; close it there if you don't want it.";
 }
 
-// What the server serves with a failed task: whether the Task Manager is about to retry it (`coming`), the line to
-// show, when that claim ends (`until`) and the reason for a retry that did not happen. The browser never works
-// this out from the task's fields.
-type RetryRule = { coming: boolean; says: string; until: string | null; reason: string };
-
-// The served retry rule's line while the retry is coming. The store reads the task on a pace then, so once its 2
-// minutes end with no retry the task is served as the person's (moves.has_it): the Task Manager's panel says the
+// The served retry rule's line while the retry is coming. The store reads the task when its 2 minutes end (api.ts
+// `task`): with no retry, the task is then served as the person's (moves.has_it), so the Task Manager's panel says the
 // reason beside the Retry it serves, and this line goes.
-function useRetryRule(task: Task): string {
-  const rule = (task as Task & { retry?: RetryRule | null }).retry;
-  useData(rule?.coming ? api.taskClaimed(task.id) : null);
-  return rule?.coming ? rule.says : "";
-}
+const retrySays = (task: Task): string => (task.retry?.coming ? task.retry.says : "");
 
 // Merge, saying what it does, when the task's served moves offer one that merges (MERGES), so never for a step Muxxy
 // takes itself: the task's command (taskCommands.ts). Retry is
@@ -42,7 +32,7 @@ export function TaskActions({ task, merged }: {
   // Whether the task's pull request merged, as its events record.
   merged: boolean;
 }) {
-  const says = useRetryRule(task);
+  const says = retrySays(task);
   const commit = useShownCommit(task);
   const offered = offeredMoves(task);
   const canMerge = offered.some((move) => MERGES.includes(move)) && !merged && commit !== null;

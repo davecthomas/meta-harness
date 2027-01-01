@@ -14,7 +14,17 @@ import pytest
 from meta_harness import db
 from meta_harness.config import kinds
 from meta_harness.config import store as config_store
-from meta_harness.planner import needs, plan_pass, plan_review, planning, planning_spend, plans, review_run, yolo
+from meta_harness.planner import (
+    muxxy_health,
+    needs,
+    plan_pass,
+    plan_review,
+    planning,
+    planning_spend,
+    plans,
+    review_run,
+    yolo,
+)
 
 from .test_plan_review import ORDER, _goal, _plan, is_plan_review
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
@@ -68,8 +78,10 @@ def _planning_tasks(tasks, goal: dict) -> list[dict]:
 
 
 def _seen(events, tasks, goal: dict) -> tuple[int, list[str]]:
-    """How many tasks the goal has and the events recorded: what a pass that does nothing leaves as it was."""
-    return len([t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]), events.types()
+    """How many tasks the goal has and the events recorded: what a pass that does nothing leaves as it was. That a
+    planner's first turn tells how Muxxy itself is doing (muxxy_health.py) is no work on the goal, so it is left out."""
+    recorded = [kind for kind in events.types() if kind != muxxy_health.CHANGED]
+    return len([t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]), recorded
 
 
 def _review_task(tasks, goal: dict) -> dict:

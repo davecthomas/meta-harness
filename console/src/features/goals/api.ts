@@ -971,10 +971,9 @@ export const goalsApi = {
   goalUpdates: (id: string) => read<PlannerUpdatesRead>(`/v1/goals/${id}/updates`, { on: ["goal"], goal: id }),
   askForGoalUpdate: (id: string) => send<{ update: PlannerUpdate | null }>(`/v1/goals/${id}/updates`, { method: "POST" }, { changes: [{ kinds: ["goal"], goal: id }] }),
   // A feature goal's plan: read it, save edited drafts as its next version, ask for a new one, approve it.
-  // pace: how often a part reads it again while the planner drafts or an approval creates its tasks, which no
-  // event follows step by step; always: also while the tab is out of view.
-  goalPlan: (id: string, pace?: { ms: number; why: string; always?: boolean }) =>
-    read<GoalPlan>(`/v1/goals/${id}/plan`, { on: ["plan", "goal", "issue"], goal: id, ...(pace ? { every: { ms: pace.ms, why: pace.why }, always: pace.always } : {}) }),
+  // The planner says each step of reading a planning run's plan (plan_collecting), each task an approval creates
+  // (issue_added) and the approval's end.
+  goalPlan: (id: string) => read<GoalPlan>(`/v1/goals/${id}/plan`, { on: ["plan", "goal", "issue"], goal: id }),
   // One saved version of the plan, each task with the words and size it was saved with.
   // A saved version of a plan never changes.
   goalPlanVersion: (id: string, version: number) =>

@@ -57,6 +57,8 @@ interface Kept {
   timer: ReturnType<typeof setInterval> | undefined;
   // The read that follows a failed one, or an answer the service is already replacing (`renewing`).
   again: ReturnType<typeof setTimeout> | undefined;
+  // The one read at the time the answer names (`until`).
+  due: ReturnType<typeof setTimeout> | undefined;
   // The error the last failed read ended with, for `fresh` to reject with whole.
   failure?: unknown;
   // When a send's answer was put in: a read that began before it holds an older state, and is not shown.
@@ -110,7 +112,7 @@ function entry(described: Read<any>): Kept {
         if (!old.watching.size && !old.reading) drop(path, old);
       }
     }
-    found = { read: described, shown: NOTHING, watching: new Set(), reading: null, next: null, fresh: false, timer: undefined, again: undefined, every: 0, paces: new Map(), subscribe: undefined, ends: forgetting.signal };
+    found = { read: described, shown: NOTHING, watching: new Set(), reading: null, next: null, fresh: false, timer: undefined, again: undefined, due: undefined, every: 0, paces: new Map(), subscribe: undefined, ends: forgetting.signal };
     kept.set(keyOf(described), found);
   }
   found.read = described;
@@ -120,6 +122,7 @@ function entry(described: Read<any>): Kept {
 function drop(path: string, found: Kept): void {
   if (found.timer !== undefined) clearInterval(found.timer);
   clearTimeout(found.again);
+  clearTimeout(found.due);
   kept.delete(path);
 }
 
@@ -128,6 +131,12 @@ export const READ_AGAIN_MS = 30_000;
 // How long after an answer that says `renewing` it is read again. A service that keeps a slow answer serves its last
 // one while it builds the next (kept.py `at_once`), and no event says when the next is built.
 export const RENEWED_MS = 1000;
+// How long after the time an answer names it is read again: a browser's clock may run a little ahead of the service's,
+// and a read from before that time would answer as it did.
+export const PAST_DUE_MS = 1000;
+// The longest wait a browser's timer takes. The stream of changes opens again long before it, and everything on screen
+// is read then.
+const LONGEST_WAIT_MS = 2 ** 31 - 1;
 const renewing = (data: unknown): boolean => (data as { renewing?: unknown } | null)?.renewing === true;
 // What a part says under a read that failed: the store reads it again by itself, so nobody needs to reload.
 export const READS_AGAIN = `The page tries again in ${READ_AGAIN_MS / 1000} seconds.`;
@@ -209,11 +218,45 @@ function land(found: Kept, data: unknown, at: number): void {
   clearTimeout(found.again);
   found.again = undefined;
   if (renewing(data)) readLater(found, RENEWED_MS);
-  for (const other of told) for (const tell of other.watching) tell();
+  show(told);
   for (const other of lacking) {
     if (other.watching.size) void read(other, true);
     else drop(keyOf(other.read), other);
   }
+}
+
+// Tells the parts that show each of these what it now holds, and waits for the time its answer names.
+function show(told: ReadonlySet<Kept>): void {
+  for (const found of told) {
+    readWhenDue(found);
+    for (const tell of found.watching) tell();
+  }
+}
+
+// When `found` is read again for the time its answer names (`until`), in ms, or null when it names none.
+function dueAt(found: Kept): number | null {
+  const named = found.shown.data === null ? null : found.read.about.until?.(found.shown.data);
+  const at = named === null || named === undefined ? NaN : new Date(named).getTime();
+  return Number.isNaN(at) ? null : at + PAST_DUE_MS;
+}
+
+// Reads `found` once at the time its answer names, while a part shows it. A time that has passed starts no read: the
+// answer was read after it.
+function readWhenDue(found: Kept): void {
+  clearTimeout(found.due);
+  found.due = undefined;
+  const wait = (dueAt(found) ?? 0) - Date.now();
+  if (wait <= 0 || wait > LONGEST_WAIT_MS) return;
+  found.due = setTimeout(() => {
+    found.due = undefined;
+    if (found.watching.size && (!hidden() || found.read.about.always)) void read(found, true);
+  }, wait);
+}
+
+// Whether the time the answer of `found` names came after it was read, as it may while the tab is out of view.
+function overdue(found: Kept): boolean {
+  const at = dueAt(found);
+  return at !== null && at <= Date.now() && (found.shown.readAt ?? 0) < at;
 }
 
 // Reads again all that `found` shows, for a change that names no row or for changes it may have missed. A read that
@@ -459,7 +502,7 @@ export function putRow(kind: RowKind, row: Row): Promise<void> {
   const told = new Set<Kept>();
   const lacking = new Set<Kept>();
   arrived(kind, row, ++began, null, told, lacking);
-  for (const other of told) for (const tell of other.watching) tell();
+  show(told);
   const reads: Promise<void>[] = [];
   for (const other of lacking) {
     if (other.watching.size) reads.push(read(other, true));
@@ -571,9 +614,9 @@ export interface Showing {
 }
 
 // What a described read holds: read when the first part shows it, once for all parts, and again when a change
-// touches it. A read whose description gives a pace is also read on that pace while a part shows it; parts
-// asking for one path at different paces get the fastest. Null reads nothing: for data a part shows only some
-// of the time.
+// touches it, or when the time its answer names comes (`until`). A read whose description gives a pace is also read
+// on that pace while a part shows it; parts asking for one path at different paces get the fastest. Null reads
+// nothing: for data a part shows only some of the time.
 export function useData<T>(described: Read<T> | null, { keep = false }: Showing = {}): Data<T> {
   const id = useId();
   const found = described === null ? null : entry(described);
@@ -739,7 +782,7 @@ export function useLate(): boolean {
 
 if (typeof document !== "undefined") {
   // A tab that was out of view reads what it heard meanwhile as soon as it is looked at again, with every read
-  // on a pace, whose turns it skipped.
+  // on a pace, whose turns it skipped, and every read whose answer went out of date at a time it named.
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     const heard = noted;
@@ -751,7 +794,7 @@ if (typeof document !== "undefined") {
       return tell(rowsNamed);
     }
     if (heard.length) void changed(heard);
-    for (const found of kept.values()) if (found.watching.size && !found.read.about.once && (found.every > 0 || found.shown.error || renewing(found.shown.data))) void read(found, true);
+    for (const found of kept.values()) if (found.watching.size && !found.read.about.once && (found.every > 0 || found.shown.error || renewing(found.shown.data) || overdue(found))) void read(found, true);
   });
 }
 
@@ -768,6 +811,7 @@ export function forget(): void {
   for (const found of kept.values()) {
     if (found.timer !== undefined) clearInterval(found.timer);
     clearTimeout(found.again);
+    clearTimeout(found.due);
   }
   kept.clear();
   rows.clear();

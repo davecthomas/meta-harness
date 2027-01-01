@@ -5,7 +5,7 @@ import { MemoryRouter, RouterProvider, createMemoryRouter } from "react-router-d
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 import type { Goal, GoalPlan as Plan, PlanDraft, PlanItem } from "../../api";
-import { forget } from "../../data";
+import { changed, forget } from "../../data";
 import { dateTimeWithZone } from "../../display";
 import { planSentence, tasksOf } from "./PlanReview";
 import { theme } from "../../theme";
@@ -383,12 +383,15 @@ test("an approval shows its tasks being created, and an answer that never comes 
   await waitFor(() => expect(screen.queryByRole("button", { name: "Approve and start" })).toBeNull());
   expect(screen.queryByTestId("approve-error")).toBeNull();
 
+  // The planner records each task it creates (issue_added), and the page reads the plan then.
   created = { store: "o/a#1", api: "o/a#2" };
-  await waitFor(() => expect(screen.getByTestId("approve-progress").textContent).toContain("2 of 3 so far"), { timeout: 5000 });
+  await act(() => changed({ kinds: ["issue", "needs"], goal: "g-1" }));
+  expect(screen.getByTestId("approve-progress").textContent).toContain("2 of 3 so far");
   expect(asks.filter((a) => a.endsWith("/approve")).length).toBe(1);
 
   status = "active";
-  await waitFor(() => expect(approved).toEqual([1]), { timeout: 5000 });
+  await act(() => changed({ kinds: ["plan", "goal", "needs"], goal: "g-1" }));
+  expect(approved).toEqual([1]);
   await waitFor(() => expect(screen.queryByTestId("approve-progress")).toBeNull());
 });
 
@@ -419,7 +422,8 @@ test("an approval refused because one is running follows that one, whatever the 
   expect(screen.queryByTestId("action-failed")).toBeNull();
 
   status = "active";
-  await waitFor(() => expect(approved).toEqual([1]), { timeout: 5000 });
+  await act(() => changed({ kinds: ["plan", "goal", "needs"], goal: "g-1" }));
+  expect(approved).toEqual([1]);
 });
 
 test("a 409 from the approval with another code says why in the dialog, even in a running approval's words", async () => {
@@ -982,18 +986,15 @@ test("a planning goal the server says waits for its planning task shows that AI 
   expect(screen.queryByTestId("plan-drafting")).toBeNull();
 });
 
-test("a plan YOLO stopped at says why once, never that AI is planning, and is read on no pace", async () => {
-  vi.useFakeTimers();
+test("a plan YOLO stopped at says why once, never that AI is planning", async () => {
   const yolo = { ...GOAL, autonomy: "yolo" } as Goal;
   const says = "YOLO stopped: planning has spent $5.00 of the $5 it may spend on this goal without asking.";
   const p = served(planned({ invalid: ["too big"] }), yolo);
-  const { asked } = show({ ...p, decision: { ...p.decision!, state: "stopped", says, buttons: [{ action: "replan", label: "Plan again" }] } }, yolo);
-  await act(() => vi.advanceTimersByTimeAsync(16_000));
-  expect(screen.getByTestId("plan-stopped").textContent).toBe(says);
+  show({ ...p, decision: { ...p.decision!, state: "stopped", says, buttons: [{ action: "replan", label: "Plan again" }] } }, yolo);
+  expect((await screen.findByTestId("plan-stopped")).textContent).toBe(says);
   expect(screen.getAllByText(says)).toHaveLength(1);
   expect(screen.queryByText("AI is planning this goal")).toBeNull();
   expect(screen.queryByTestId("plan-waiting")).toBeNull();
-  expect(asked.filter((a) => a.url === "/v1/goals/g-1/plan")).toHaveLength(1);
 });
 
 test("on the Plan tab a plan YOLO stopped at leaves why to the decision bar above", async () => {
@@ -1013,13 +1014,19 @@ test("on the Plan tab a plan YOLO stopped at leaves why to the decision bar abov
   expect(screen.queryByText("AI is planning this goal")).toBeNull();
 });
 
-test("a planning run waiting its turn is read again on a pace until it starts", async () => {
+test.each([
+  ["whose planning run waits its turn", { planning_task_id: null }, { state: "waiting" }],
+  ["the planner is writing", { planning_task_id: "t-plan" }, { state: "drafting" }],
+  ["whose approval creates its tasks", { approving: true }, { state: "approving" }],
+])("a plan %s is read again only when the planner says it moved", async (_, over, decision) => {
   vi.useFakeTimers();
-  const p = served({ ...planned(), plan: null, planning_task_id: null });
-  const { asked } = show({ ...p, decision: { ...p.decision!, state: "waiting" } as any });
-  await act(() => vi.advanceTimersByTimeAsync(16_000));
-  expect(screen.getByTestId("plan-waiting")).toBeTruthy();
-  expect(asked.filter((a) => a.url === "/v1/goals/g-1/plan").length).toBeGreaterThan(1);
+  const p = served({ ...planned({}, over as Partial<Plan>), ...(decision.state === "approving" ? {} : { plan: null }) });
+  const { asked } = show({ ...p, decision: { ...p.decision!, ...decision } as any });
+  const reads = () => asked.filter((a) => a.url === "/v1/goals/g-1/plan").length;
+  await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+  expect(reads()).toBe(1);
+  await act(() => changed({ kinds: ["plan"], goal: "g-1" }));
+  expect(reads()).toBe(2);
 });
 
 test("a goal that waits for the choice of unready issues does not say AI is planning", async () => {

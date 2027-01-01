@@ -7,24 +7,16 @@ import { ReadFailed } from "../../components/ReadFailed";
 import { useData } from "../../data";
 import { useOutside } from "../../components/Outside";
 import { Said } from "../../components/Said";
-import { ago } from "../../display";
 import { Notice } from "../../components/Notice";
 
 // The Needs you list is the supervisor's: what it found an operator to have. So the Overview says when the
-// supervisor itself is not keeping up (off, late, or failing), and when a goal's sweep cannot finish, since
-// either means the list below may be missing something. Nothing when both are well.
+// supervisor itself is off or failing, and when a goal's sweep cannot finish, since either means the list below may be
+// missing something. Nothing when both are well. No event says that a pass did not run, so the card does not either.
 
 // What is wrong with the supervisor, as sentences; empty when nothing is.
-export function supervisorTrouble(state: SupervisorState, now = Date.now()): string[] {
-  const trouble: string[] = [];
-  const pass = state.last_pass;
+export function supervisorTrouble(state: SupervisorState): string[] {
   if (state.every_seconds === 0) return ["The Task Manager is turned off (MH_SUPERVISOR_SECONDS is 0): nothing checks that tasks are still moving."];
-  // Whether it is late is the planner's to say (late); the minutes are only said.
-  const at = pass?.at ? Date.parse(pass.at) : NaN;
-  if (state.late && (!pass || Number.isNaN(at))) trouble.push("The Task Manager has not finished checking the tasks yet.");
-  else if (state.late) trouble.push(`The Task Manager last finished checking the tasks ${ago(at, now)}. It should check every ${state.every_seconds} seconds.`);
-  for (const error of pass?.errors ?? []) trouble.push(`The Task Manager could not check a task: ${error}`);
-  return trouble;
+  return (state.last_pass?.errors ?? []).map((error) => `The Task Manager could not check a task: ${error}`);
 }
 
 export function SupervisorHealth() {

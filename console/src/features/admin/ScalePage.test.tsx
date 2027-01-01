@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import { api, type AutoscaleStanding, type Scale, type ServersCost, type ServersModel, type TaskServer, type VmDemand, type VmNow } from "../../api";
+import { type AutoscaleStanding, type Scale, type ServersCost, type ServersModel, type TaskServer, type VmDemand, type VmNow } from "../../api";
 import { changed, forget } from "../../data";
 import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
@@ -215,12 +215,11 @@ test("the task sandboxes in use and the servers are read again on each change an
   // A drain, and the most task sandboxes at once: the cost model changes with the config too.
   await act(() => changed({ kinds: ["config"] }));
   expect(read()).toEqual(["/v1/costs/scale", ...both]);
-  // Any user's task that got or left a task sandbox.
+  // Any user's task that got or left a task sandbox, one on a server to be removed among them.
   await act(() => changed({ kinds: ["sandboxes"] }));
-  expect(read()).toEqual(both);
-  await pass(50_000);
+  expect(read()).toEqual(["/v1/costs/scale", ...both]);
+  await pass(3_600_000);
   expect(read(), "nothing changed").toEqual([]);
-  expect([api.costsScaleNow(), api.costsScaleServers()].map(({ about }) => about.every)).toEqual([undefined, undefined]);
 });
 
 test("a price list problem points at its field", () => {

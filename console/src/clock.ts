@@ -12,3 +12,11 @@ export function useNow(going = true, every = 1000): number {
   }, [going, every]);
   return now;
 }
+
+const DAY_MS = 24 * 60 * 60_000;
+
+// When the UTC day after `day` (YYYY-MM-DD) starts, in ms: an answer about a UTC day goes out of date then (client.ts
+// `until`).
+export function utcDayAfter(day: string): number {
+  return Date.parse(`${day}T00:00:00Z`) + DAY_MS;
+}

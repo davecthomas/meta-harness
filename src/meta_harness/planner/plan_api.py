@@ -843,6 +843,15 @@ def register(
     running_approvals: set[asyncio.Task] = set()
     planner_stopping: list[bool] = []
 
+    def tell_stopped(goal_id: str, reason: str, who: str) -> None:
+        """Says that an approval stopped before it finished, once its claim is let go."""
+        events.emit(
+            "plan_approval_stopped",
+            {"goal_id": goal_id, "reason": capped(reason)},
+            actor=who,
+            tags={"goal_id": goal_id},
+        )
+
     def started_approval(
         goal_id: str, who: str, track: bool, start: Callable[..., asyncio.Task], version: int | None = None
     ) -> asyncio.Task:
@@ -877,6 +886,11 @@ def register(
         def end(error: str | None = None) -> None:
             with db.session(autocommit=True) as conn:
                 plans.end_approval(conn, goal_id, error)
+
+        def stop(error: str) -> None:
+            """The approval ends before it finished, with why, and the goal's page is told."""
+            end(error)
+            tell_stopped(goal_id, error, who)
 
         def keep() -> None:
             with db.session(autocommit=True) as conn:
@@ -928,13 +942,7 @@ def register(
             await add_planned_parts(goal, plan)
             await activate(goal_id, who)
         except (planning.PlanError, plans.NotNewest) as err:
-            await asyncio.to_thread(end, str(err))
-            events.emit(
-                "plan_approval_stopped",
-                {"goal_id": goal_id, "reason": capped(str(err))},
-                actor=who,
-                tags={"goal_id": goal_id},
-            )
+            await asyncio.to_thread(stop, str(err))
             if isinstance(err, plans.NotNewest):
                 # Raised as it is: a caller reads its code, and reads the plan again.
                 raise
@@ -946,7 +954,7 @@ def register(
             if not planner_stopping:
                 await asyncio.shield(
                     asyncio.to_thread(
-                        end,
+                        stop,
                         "the approval was stopped before it finished. Approve again to finish: the tasks already "
                         "created are kept",
                     )
@@ -956,12 +964,14 @@ def register(
             # Whatever else stopped it, the claim is let go and the reason kept: the operator reads it on the
             # goal's page, and approving again carries on from the tasks already created.
             await asyncio.shield(
-                asyncio.to_thread(end, f"the approval stopped before it finished: {err or 'no reason was given'}")
+                asyncio.to_thread(stop, f"the approval stopped before it finished: {err or 'no reason was given'}")
             )
             raise
         finally:
             renewing.cancel()
         await asyncio.to_thread(end)
+        # The approval's own changes were told while its claim still stood, so a page read then says it is still running.
+        events.emit("plan_approval_finished", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return await asyncio.to_thread(shown_now, goal_id)
 
     async def add_planned_parts(goal: dict, plan: dict) -> None:
@@ -988,9 +998,10 @@ def register(
             with db.session(autocommit=True) as conn:
                 return plans.resumable_approvals(conn)
 
-        def end(goal_id: str, why: str) -> None:
+        def stop(goal_id: str, why: str, who: str) -> None:
             with db.session(autocommit=True) as conn:
                 plans.end_approval(conn, goal_id, why)
+            tell_stopped(goal_id, why, who)
 
         resumed: list[str] = []
         for goal_id, who, track, version, through in await asyncio.to_thread(left):
@@ -1001,9 +1012,8 @@ def register(
                 log.error(
                     "goal %s: its approval could not be carried on: %s", goal_id, err, extra={"problem": "outside"}
                 )
-                await asyncio.to_thread(
-                    end, goal_id, f"the planner restarted, and could not carry the approval on: {err}. Approve again"
-                )
+                why = f"the planner restarted, and could not carry the approval on: {err}. Approve again"
+                await asyncio.to_thread(stop, goal_id, why, who)
                 continue
             with Work.for_goal(goal).through(through).run():
                 # Held to the version its claim names: one saved since is not what the person approved.

@@ -315,6 +315,10 @@ def test_while_muxxy_sizes_an_ended_runs_tasks_the_plan_says_how_many_it_has_siz
     # test once failed on main by reading it in that moment.
     assert shown["planning_task_id"] is None, "the step clears once the plan is saved"
     assert shown["decision"]["state"] not in ("drafting", "improving"), shown["decision"]
+    # Each step was told as it began, so the page read the plan at each with no timer.
+    told = [payload for kind, payload in events.events if kind == "plan_collecting"]
+    sizing = [{"goal_id": goal["id"], "step": "sizing", "sized": count, "of": 2} for count in (0, 1, 2)]
+    assert told == [{"goal_id": goal["id"], "step": "reading"}, *sizing, {"goal_id": goal["id"], "step": "writing"}]
 
 
 def test_no_read_shows_a_saved_plan_beside_a_step_still_under_way(world, monkeypatch):
