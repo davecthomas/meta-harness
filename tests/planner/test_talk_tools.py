@@ -10,6 +10,8 @@ from meta_harness import display, errors, said
 from meta_harness import work as works
 from meta_harness.planner import talk_actions, talk_catalog, talk_tools, things_work
 
+from .test_things import Events
+
 GOALS = [
     {"id": "g-1", "title": "Speed up the build", "status": "planning", "max_usd": 50, "cost_usd": "4.20",
      "standing": {"state": "yours", "reason": "its plan waits for you"}},
@@ -393,6 +395,14 @@ async def test_most_recent_started_and_created_read_the_persons_tasks_finished_o
     _dated(session, monkeypatch, [], [*tasks, over])
     assert (await talk_tools.task(session, {"name": "most recent started"}))["title"] == "Over"
     assert (await talk_tools.task(session, {"name": "most recent created"}))["title"] == "Over"
+    # A task canceled while it was queued never started, though it was created after the one that merged.
+    ended = [
+        {"id": "t-1", "title": "Merged", "status": "closed", "created_at": _at("12-01"), "work_began_at": None, "pr_url": "https://example.test/pr/1"},
+        {"id": "t-2", "title": "Never ran", "status": "canceled", "created_at": _at("12-02"), "work_began_at": None, "pr_url": None},
+    ]  # fmt: skip
+    _dated(session, monkeypatch, [], ended)
+    assert (await talk_tools.task(session, {"name": "most recent started"}))["title"] == "Merged"
+    assert (await talk_tools.task(session, {"name": "most recent created"}))["title"] == "Never ran"
 
 
 # The one whose status changed last was neither made, begun nor updated last.
@@ -461,15 +471,41 @@ async def test_a_plan_of_picked_issues_alone_counts_them_as_its_tasks(session):
     assert (answer["task_count"], answer["tasks"]) == (2, ["Cache the build", "Split the job"])
 
 
-async def test_an_answer_names_only_a_page_the_person_may_open(session):
+@pytest.mark.parametrize("closed", [None, {"may_open": False}], ids=["not listed", "may not open"])
+async def test_an_answer_names_only_a_page_the_person_may_open(session, closed):
+    goal = {
+        "id": "page:/goals/:goal",
+        "kind": "page",
+        "label": "A goal",
+        "says": "One goal.",
+        "address": "/goals/:goal",
+    }
+    task = {
+        "id": "page:/tasks/:task",
+        "kind": "page",
+        "label": "A task",
+        "says": "One task.",
+        "address": "/tasks/:task",
+    }
     session.catalog = talk_catalog.Catalog({})
-    page = {"kind": "page", "label": "A goal", "says": "One goal.", "address": "/goals/:goal"}
-    session.catalog.set_pages(session.conversation, [page | {"id": "page:/goals/:goal"}])
+    session.catalog.set_pages(session.conversation, [goal | {"may_open": True}, *([task | closed] if closed else [])])
     with ANA.run():
         answer = await talk_tools.goal(session, {"name": "Export button"})
-    assert answer["page"] == "page:/goals/:goal" and "page:/goals/:goal" in session.found
-    # The console listed no task's page for this conversation, so the tasks are said and no page of theirs is.
+    assert answer["page"] == goal["id"] and goal["id"] in session.found
+    # The tasks are said, and the page they would open is not.
     assert [part["kind"] for part in answer["parts"]] == ["task"] and "page" not in answer["parts"][0]
+    assert task["id"] not in session.found
+
+
+@pytest.mark.parametrize(("events", "day"), [(1, "03"), (2, "04")], ids=["saved", "then approved"])
+async def test_a_plan_says_when_it_was_last_saved_or_approved(session, events, day):
+    told = (
+        ("plan_saved", "", "03T10:00", {"goal_id": "g-1", "version": 1, "source": "planned", "drafts": 2}),
+        ("plan_approved", "", "04T10:00", {"goal_id": "g-1", "version": 1, "issues": []}),
+    )
+    session.events, session.zone = Events(*told[:events]), "America/Chicago"
+    answer = await talk_tools.plan(session, {"name": "Speed up the build"})
+    assert answer["when"] == display.day_time(f"2026-12-{day}T10:00:00+00:00", zone="America/Chicago")
 
 
 async def test_goals_marks_a_system_health_goal(session):

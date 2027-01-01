@@ -85,8 +85,8 @@ What the rows need:
 - **`checks`:** only an outcome is said: passed, failed or stopped. A record that the checks are pending, that a
   newer commit replaced them, or that none ran, is skipped. Failed checks are said with the first sentence of
   `said.KINDS["fixing_checks"]`.
-- **`run`:** read from the attempts route, since a reader who may not see a goal's spend gets no
-  `attempt_finished` event.
+- **`run`:** read from what serves the attempts route, so a person hears the runs the Attempts tab shows them. A
+  reader who may not see a goal's spend gets none, there and here.
 - **`update`, `plan_review` and `document_review`:** the event finds the newest. The sentence comes from the
   stored row: `updates.latest`, and `said.review_line` over `review_run.current`. Reading an update never starts
   a new one, which costs money.
@@ -101,7 +101,7 @@ them:
 
 | Part | What it holds | From |
 |---|---|---|
-| `when` | The time that counts, as "Yesterday at 4:57 PM", in the person's own time zone | A new `display.py` function over `day` and `time` |
+| `when` | The time that counts, as "Yesterday, 4:57 PM", in the person's own time zone | `display.day_time` |
 | `parts` | For each kind in the row's `parts`: its kind, how many, and the newest few by name with where each stands | `things.look` |
 | `page` | The page that shows it | The pages the console sent |
 

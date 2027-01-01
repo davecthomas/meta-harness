@@ -13,6 +13,11 @@ from typing import Any
 NEWEST = 2**62
 
 
+class StoppedEarly(list[dict[str, Any]]):
+    """The things a finder gives when it stopped before the end of the events it searches, so there may be more that fit
+    than it holds (things.look)."""
+
+
 async def newest(
     source: Any, types: tuple[str, ...], *, goal: str = "", task: str = "", most: int, before: int = NEWEST
 ) -> list[dict[str, Any]]:

@@ -228,7 +228,8 @@ SCHEMA_NO_NAME = (
 # What a card adds to an answer about one goal, one plan or one task (things.card).
 SCHEMA_CARD = (
     "`when` is {when}. `parts` holds {parts}: for each kind that has any, how many there are and the newest, each with "
-    "where it stands and when. A part marked `unread` could not be read just now, so say that and not that it has none. "
+    "where it stands and when. `more` in place of a count says there are, or may be, more than it names. A part marked "
+    "`unread` could not be read just now, so say that and not that it has none. "
     "`page` is the id of the page that shows it, which `open` takes."
 )
 # How a call names a goal or a task it is about.
@@ -397,8 +398,14 @@ RECENT = ("most recent started", "most recent created", "most recent")
 
 def _start(one: dict) -> str:
     """When a task started, or "" if it has not: it has once it is past queued. Its work_began_at is set only by a
-    send-back, so a first run falls back to the row's other times."""
+    send-back, so a first run falls back to the row's other times.
+
+    A task's row does not say when its first run began, so finished tasks go by when each was created. Nor does it say
+    whether a canceled one ever ran: one with no pull request and no send-back counts as never started, which is how
+    a canceled goal leaves the tasks that were still queued."""
     if shown.stage(one) == shown.QUEUED:
+        return ""
+    if one.get("status") == "canceled" and not one.get("pr_url") and not one.get("work_began_at"):
         return ""
     # A task that ended last changed as it ended, so when it was created is closer to its start.
     began = one.get("created_at") if _ended("task", one) else one.get("updated_at") or one.get("created_at")

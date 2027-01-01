@@ -44,6 +44,8 @@ SAVED, APPROVED = "plan_saved", "plan_approved"
 EVENTS_PER_READ, EVENTS_PER_NARROWED_READ = 100, 500
 # How many goals one read asks for while it looks for the last one that started.
 GOALS_PER_READ = 25
+# The most reads one search makes, since a person waits on the answer: the newest 1,000 events, or 5,000 when narrowed.
+READS_MOST = 10
 
 
 def _moment(at: Any) -> datetime:
@@ -142,6 +144,11 @@ async def goals(source: Any, *, goal: str = "", task: str = "", which: str = "",
 # Tasks.
 
 
+# What the Overview says of a task whose run has stopped, by its status. That a task started is said only for the
+# moment it did: where a task that still runs stands is its stage.
+STOPPED_SAYS = {status: words for status, (mark, words) in overview_activity.STATUS.items() if mark != "run"}
+
+
 def task_rows(source: Any) -> list[dict[str, Any]]:
     """Every task of the person's that the Tasks page lists, which leaves out a deploy's smoke tasks, for a time the
     page has no order by: when each started, or was created."""
@@ -155,12 +162,10 @@ def task_title(row: dict[str, Any]) -> str:
 def task_thing(row: dict[str, Any]) -> Thing:
     """One task: where it stands, by when its status last changed, which the Tasks page calls Last updated."""
     title, stage, status = task_title(row), shown.stage(row), str(row.get("status") or "")
-    # The Overview says that a task started, for the moment it did. What one that runs still is at is its stage.
-    at_rest = status in overview_activity.STATUS and status != "running"
     return {
         "id": str(row["id"]),
         "name": title,
-        "says": f"{title}{overview_activity.STATUS[status][1] if at_rest else said.TASK_STANDS[stage]}",
+        "says": f"{title}{STOPPED_SAYS.get(status) or said.TASK_STANDS[stage]}",
         "at": row.get("status_changed_at") or row.get("updated_at") or row.get("created_at"),
         "goal_id": str(row.get("goal_id") or ""),
         "task_id": str(row["id"]),
@@ -231,10 +236,12 @@ async def _recorded(
     source: Any, types: tuple[str, ...], take: Take, titles: Titles, *, goal: str, task: str, which: str, most: int
 ) -> list[Thing]:
     """The newest things these events record, each once, as its newest record by when it happened says it. It reads
-    further back until it has `most`, since several events can record one thing and some record none."""
+    further back until it has `most`, since several events can record one thing and some record none. A search that made
+    READS_MOST reads gives what it has as things_events.StoppedEarly."""
     found: dict[str, Thing] = {}
     before, page = things_events.NEWEST, EVENTS_PER_NARROWED_READ if which else EVENTS_PER_READ
-    while True:
+    fits: list[Thing] = []
+    for _ in range(READS_MOST):
         events = await things_events.newest(source, types, goal=goal, task=task, most=page, before=before)
         known = await asyncio.to_thread(titles, events)
         for event in events:
@@ -249,6 +256,7 @@ async def _recorded(
         if len(fits) >= most or len(events) < page:
             return _newest(fits, most)
         before = events[-1]["position"]
+    return things_events.StoppedEarly(_newest(fits, most))
 
 
 def _task_titles(source: Any, task: str) -> Titles:
@@ -344,7 +352,8 @@ async def reviews(source: Any, *, goal: str = "", task: str = "", which: str = "
 
 
 def _plan(event: dict[str, Any], known: dict[str, str]) -> Thing | None:
-    """A version of a goal's plan: approved, in the words of the Overview's activity, or saved."""
+    """A version of a goal's plan: approved, in the words of the Overview's activity, or saved. A goal with no title is
+    the one the search was held to."""
     payload = event["payload"]
     goal, version = str(payload.get("goal_id") or ""), int(payload["version"])
     if goal not in known:
@@ -353,7 +362,9 @@ def _plan(event: dict[str, Any], known: dict[str, str]) -> Thing | None:
     return {
         "id": f"{goal}/{version}",
         "name": _of(f"Version {version} of the plan", known[goal]),
-        "says": f"{approved}{known[goal]}." if event["event_type"] == APPROVED else said.plan_saved(version),
+        "says": f"{approved}{known[goal] or 'this goal'}."
+        if event["event_type"] == APPROVED
+        else said.plan_saved(version),
         "at": event.get("time_utc"),
         "goal_id": goal,
         "task_id": "",
@@ -372,9 +383,10 @@ def _goal_titles(source: Any) -> Titles:
 
 
 async def plans(source: Any, *, goal: str = "", task: str = "", which: str = "", most: int) -> list[Thing]:
-    """The versions of the goals' plans by when each was saved or approved. task: only its goal's."""
+    """The versions of the goals' plans by when each was saved or approved. task: only its goal's. A search held to one
+    goal gives it no title, as _task_titles gives a named task none, so nothing is read for one."""
     only = await _goal_of(source, goal, task)
     if task and not only:
         return []
-    types, titles = (SAVED, APPROVED), _goal_titles(source)
-    return await _recorded(source, types, _plan, titles, goal=only, task="", which=which, most=most)
+    titles: Titles = (lambda events: {only: ""}) if only else _goal_titles(source)
+    return await _recorded(source, (SAVED, APPROVED), _plan, titles, goal=only, task="", which=which, most=most)

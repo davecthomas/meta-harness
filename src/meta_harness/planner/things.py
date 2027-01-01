@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from meta_harness import display, errors, passes, shown
-from meta_harness.planner import goal_types, overview_activity, things_work
+from meta_harness.planner import goal_types, overview_activity, things_events, things_work
 
 # One thing as a finder gives it. It holds:
 #   `id`       what tells it from the others of its kind;
@@ -49,7 +49,8 @@ class Finder(Protocol):
     """Finds the newest things of one kind, newest first, finished or not, and no more than `most`.
 
     goal, task: the id of the goal or the task they must belong to, "" for any. which: one of the row's `narrows`
-    words, "" for all."""
+    words, "" for all. One that stops before the end of what it searches gives its things as
+    things_events.StoppedEarly."""
 
     def __call__(self, source: Source, *, goal: str, task: str, which: str, most: int) -> Awaitable[list[Thing]]: ...
 
@@ -127,7 +128,7 @@ def row(kind: str, which: str = "") -> Row:
         raise NoSuchKind(f"There is no kind of thing named {kind}.", f"Use one of: {', '.join(ROWS)}.")
     if which and which not in found.narrows:
         remedy = f"Use one of: {', '.join(found.narrows)}." if found.narrows else "Leave `which` out."
-        raise NoSuchKind(f"A {found.called[0]} cannot be narrowed by {which}.", remedy)
+        raise NoSuchKind(f"The kind `{kind}` cannot be narrowed by `{which}`.", remedy)
     return found
 
 
@@ -143,17 +144,22 @@ def heard(of: Row, one: Thing, zone: str = "") -> dict[str, Any]:
     return {**told, "page": of.page} if of.page else told
 
 
+def _more(found: list[Thing], most: int) -> bool:
+    """Whether there are, or may be, more things than the `most` an answer names."""
+    return len(found) > most or isinstance(found, things_events.StoppedEarly)
+
+
 async def look(
     source: Source, kind: str, *, goal: str = "", task: str = "", which: str = "", most: int
 ) -> dict[str, Any]:
     """The newest things of a kind, newest first and finished or not: up to `most` as Muxxy says them, and whether
-    there are more. goal, task: the id of the goal or the task they belong to."""
+    there are, or may be, more. goal, task: the id of the goal or the task they belong to."""
     of = row(kind, which)
     found = await of.found(source, goal=goal, task=task, which=which, most=most + 1)
     return {
         "kind": kind,
         "things": [heard(of, one, source.zone) for one in found[:most]],
-        "more": len(found) > most,
+        "more": _more(found, most),
     }
 
 
@@ -194,10 +200,11 @@ async def _part(
     of, whole = row(kind), found is not None
     if found is None:
         found = await of.found(source, **held, which="", most=most + 1)
-    # A read that came back full says only that there are more.
-    counted = {"count": len(found)} if whole or len(found) <= most else {"more": True}
-    newest = [{key: value for key, value in heard(of, one, source.zone).items() if key != "page"} for one in found]
-    return {"kind": kind, **counted, "newest": newest[:most], "page": of.page}
+    # A read that came back full, or that stopped early, says only that there are more.
+    counted = {"count": len(found)} if whole or not _more(found, most) else {"more": True}
+    told = (heard(of, one, source.zone) for one in found[:most])
+    newest = [{key: value for key, value in one.items() if key != "page"} for one in told]
+    return {"kind": kind, **counted, "newest": newest, "page": of.page}
 
 
 async def card(
@@ -229,4 +236,6 @@ async def card(
     told = [
         {"kind": each, "unread": True} if part is None else part for each, part in zip(of.parts, parts, strict=True)
     ]
-    return {**when, "parts": [part for part in told if part.get("unread") or part["newest"]], "page": of.page}
+    # A part that names nothing stays when that is not to say there is none: it could not be read, or there may be more.
+    shows = [part for part in told if part.get("unread") or part.get("more") or part["newest"]]
+    return {**when, "parts": shows, "page": of.page}
