@@ -229,6 +229,18 @@ def test_open_takes_the_page_and_the_title_a_look_answer_gives(talking, checks):
     assert [(kind, sent["address"]) for kind, sent in screen.frames] == [("open", "/tasks/t-2?tab=spend")]
 
 
+def test_open_is_to_be_given_the_task_of_a_thing_that_has_one(talking, checks):
+    """A thing of a task names its goal too. With the goal alone, `open` shows the task the conversation is on."""
+    checks.found = [_check(1, goal="Export button", task="Write the docs")]
+    talking.on(goal="g-2", task="t-2")
+    one = asyncio.run(talk_tools.look(talking, {"kind": "checks"}))["things"][0]
+    screen = Opens({"ok": True})
+    _open(talking, screen, id=one["page"], task=one["task"])
+    assert [sent["address"] for _, sent in screen.frames] == ["/tasks/t-3?tab=spend"]
+    [schema] = [each for each in talk_tools.schemas() if each["name"] == "look"]
+    assert "with its `task` when it has one, else its `goal`" in schema["description"]
+
+
 def test_open_takes_a_task_found_by_look_by_its_own_name(talking, checks):
     checks.found = [{"id": "t-3", "name": "Write the docs", "says": "It is queued.", "at": AT}]
     screen = Opens({"ok": True})

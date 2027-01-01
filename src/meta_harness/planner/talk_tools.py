@@ -588,8 +588,8 @@ def _look_schema() -> dict[str, Any]:
         "look",
         "The newest things of one kind, finished ones too, each with when it happened. With no kind, what is new: the "
         "last things that happened. Call it for a list, for `what's new`, and for a kind no other tool answers about. "
-        "`more` says whether there are others. To show a thing, give `open` its `page` as the `id`, with its `goal` or "
-        "its `task`.",
+        "`more` says whether there are others. To show a thing, give `open` its `page` as the `id`, with its `task` "
+        "when it has one, else its `goal`.",
         kind="The kind of thing, by the words people use for it. Leave it out for what is new. "
         + "; ".join(f"`{row.name}`: {', '.join(row.called)}" for row in rows),
         of="The goal or the task they belong to: its title, the words the person called it by, "

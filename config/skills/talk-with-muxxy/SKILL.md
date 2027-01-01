@@ -57,8 +57,8 @@ How to use `look`:
 - Give `of` when the person names one goal or one task: for "the reviews of Add the button", `kind` is `review`
   and `of` is "Add the button".
 - Say the first two or three things, each with when it happened. Offer the rest when `more` is true.
-- For "show me", call `open` with the thing's `page` as the `id`, and its `task` or its `goal`. A thing with
-  no `page` has none to open.
+- For "show me", call `open` with the thing's `page` as the `id`, and with its `task` when it has one, else its
+  `goal`. A thing with no `page` has none to open.
 - For more about a thing, call `task` or `goal` with the title it gives.
 
 ## What you do
