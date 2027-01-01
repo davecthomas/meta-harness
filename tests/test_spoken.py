@@ -10,7 +10,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from meta_harness import access_levels, spoken
-from meta_harness.spoken import Input, Spoken, Unspoken
+from meta_harness.spoken import BadEntry, Input, Never, Spoken, Unspoken
 
 PHRASES = ("pause {goal}", "hold off on {goal}", "stop starting tasks on {goal}")
 PAUSE = Spoken("Pauses the goal.", PHRASES, takes={"goal_id": Input.goal()})
@@ -34,6 +34,14 @@ def _app(says: str = "Pauses the goal.") -> FastAPI:
 
     @app.get("/v1/signin", openapi_extra=spoken.route(Unspoken("Signing in is not spoken.")))
     def signin() -> dict:
+        return {}
+
+    @app.get("/v1/diff", openapi_extra=spoken.route(Unspoken("It is a diff.", never=Never.TOO_LONG)))
+    def diff() -> dict:
+        return {}
+
+    @app.get("/v1/list", openapi_extra=spoken.route(Unspoken("A page lists it.", answered_by="task")))
+    def listed() -> dict:
         return {}
 
     @app.get("/v1/plain")
@@ -67,7 +75,13 @@ def test_spoken_route_is_listed_with_its_words() -> None:
 
 def test_unspoken_and_wordless_routes_are_left_out() -> None:
     ids = set(_by_id(spoken.entries(_app(), "planner")))
-    assert {"GET /v1/signin", "GET /v1/plain", "GET /v1/spoken"}.isdisjoint(ids)
+    closed = {"GET /v1/signin", "GET /v1/diff", "GET /v1/list", "GET /v1/spoken"}
+    assert ids.isdisjoint({*closed, "GET /v1/plain"})
+
+
+def test_a_closed_route_gives_one_of_answered_by_and_never() -> None:
+    with pytest.raises(BadEntry):
+        Unspoken("A page lists it.", answered_by="task", never=Never.FORM)
 
 
 def test_sysadmin_mark() -> None:

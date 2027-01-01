@@ -2806,6 +2806,44 @@ def review_line(noun: str, review: dict[str, Any], newest: Any = None) -> str:
     )
 
 
+# What a conversation says of the work on a goal's page and a task's page where no other sentence here or in the
+# Overview's activity does (planner/things_work.py). Where a task that is not over stands, after its title, by its stage
+# (shown.STAGES).
+TASK_STANDS = {
+    "queued": " is waiting to start.",
+    "running": " is running.",
+    "review": " is in review.",
+}
+# How one run of a task ended, by what the run service decided after it (the attempt_finished event's decision).
+RUN_ENDED = {
+    "finished": "It finished the work.",
+    "next_candidate": "It did not finish the work, so Muxxy tried the next model.",
+    "final": "It did not finish the work, and there was no other model to try.",
+    "paused": "It stopped because its goal paused.",
+    "step_up": "It handed the work to a stronger model.",
+}
+
+
+def run_ended(decision: str, why: str | None = None) -> str:
+    """How one run of a task ended, and what stopped it when a rule knows that (supervisor/explain.py named)."""
+    return f"{RUN_ENDED.get(decision, 'It ended.')} {_sentence(why) if why else ''}".rstrip()
+
+
+def review_found(round_no: int, verdict: str, findings: int = 0) -> str:
+    """What one round of a review of a task's pull request found: its verdict, and how many changes it asked for when
+    its record says."""
+    if verdict == "clean":
+        return f"Review {round_no} of its pull request found nothing to change."
+    if not findings:
+        return happened("fixing_findings", {"round": round_no})
+    return f"Review {round_no} of its pull request asked for {findings} change{'' if findings == 1 else 's'}."
+
+
+def plan_saved(version: int) -> str:
+    """That a version of a goal's plan was saved, for one that no one has approved."""
+    return f"Version {version} of the plan was saved."
+
+
 # What Muxxy calls one review of a goal's plan or document, by its subject (REVIEW_LINES), and one of a goal's updates,
 # when it tells a person about them aloud (planner/things_more.py).
 REVIEW_NAMES = {

@@ -3583,15 +3583,16 @@ The planner holds the conversation (`planner/talk.py`). A person's console opens
 runs under that person's own `Work`, so their key pays and each tool reads only what they may see.
 
 - **Frames.** Sound is bytes both ways. The console sends `pages` first (the pages it can open for the person),
-  then `text` (words typed, or a suggestion pressed), `page` (the page the person has open), `form` (that page's
-  form, null once it has none), `opened` and `filled` (what came of a page to open and a form to fill in) and
-  `end`. A `page` frame holds the page's `address` (its path, with `?tab=` for the open tab), its `title`, and
-  the ids of the `goal` and the `task` in its path. The planner sends `started` with the sample rates and the
-  time limit, then the gateway's own `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted` and
-  `turn_end` frames as they are, an `understood` frame for each thing Muxxy understood, `suggest` frames with
-  things to say, `ask` and `answered` around a question, `open` and `fill` for a page and a form, and last one
-  `ended` frame before it closes the socket. Each side ignores a frame it does not know, so an old console and a
-  new planner run side by side.
+  then `text` (words typed, or a suggestion pressed), `page` (the page the person has open), `form` (that
+  page's form, null once it has none), `opened` and `filled` (what came of a page to open and a form to fill
+  in) and `end`. A `page` frame holds the page's `address` (its path, with `?tab=` for the open tab), its
+  `title`, and the ids of the `goal` and the `task` in its path. The `pages` frame also holds the viewer's time
+  zone (`zone`, kept as `Session.zone`), so Muxxy can say a time as the console writes it. The planner sends
+  `started` with the sample rates and the time limit, then the gateway's own `transcript`,
+  `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as they are, an `understood`
+  frame for each thing Muxxy understood, `suggest` frames with things to say, `ask` and `answered` around a
+  question, `open` and `fill` for a page and a form, and last one `ended` frame before it closes the socket.
+  Each side ignores a frame it does not know, so an old console and a new planner run side by side.
 - **The person speaks first.** The planner sends the model no words of its own, so Muxxy says nothing until the
   person does. The console offers things to say about the open page meanwhile (What to say next, below).
 - **The open page** (`planner/talk_page.py`). The `pages` frame lists each page's address as a pattern, such as
@@ -3616,6 +3617,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   | `goal` | One goal: where it stands, its tasks by stage, what it has cost, its budget and what it needs | The goal's row, its tasks, the needs list |
   | `plan` | One goal's plan: its tasks by title, what it may spend, its open questions, what it asks now with its buttons' labels, and its review's open findings | The plan as its page shows it |
   | `task` | One task: its stage, why it waits in the sentence its row serves, whether it has a pull request, what it has cost and what it needs | The Task API, the needs list |
+  | `look` | The newest things of one kind, ended ones too, each with when it happened and a page `open` takes, and whether there are more. With no kind, what happened last. It can be held to one goal or one task | The table of kinds (`planner/things.py`), the Overview's activity |
   | `page` | The page the person has open and what it shows, the `task` or the `goal` tool's answer about the one on it, and what the person can ask, open and do there (`offers`) | The `page` frame, those tools, the catalog |
   | `find` | The entries that fit what the person wants, by meaning, or by words when no embedding can be made | The catalog |
 
@@ -3742,6 +3744,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   | `failed` | A tool failed, or the console said nothing in time |
   | `answered` | A tool answered, or Muxxy replied with no tool call |
   | `unclear` | The answer asked the person for more (`which` or `tell`) |
+  | `missed` | `find` found nothing |
 
   The planner works `ended` out from what the call returned to the model and from what it noted as it checked
   the call (a `Took`), never from a sentence. A reason is a sentence for the person, from the console, an error
@@ -6478,9 +6481,11 @@ The Goals page (`GoalsPage.tsx`) lists `GET /v1/goals` by status tab, a page at 
 other people's goals (`others_goal` or `team_goal` in `/v1/me`'s `areas`) holds those goals too, with a User column:
 a sysadmin's holds every user's, and a Muxxy dev's the goals the devs share. It shows the owner's first name, or
 their email when no name is known, and the email on hover (`owner_name`, `owner`). Only mine (`?mine=1`, off by
-default) lists only the goals they may change (`mine=true`). `GET /v1/goals` takes `sort` (`title`, `user`, `status`, `cost`, `budget`,
-`source`, `label`, `repos` or `created`) and `descending`, and orders every goal the filters match before it takes a
-page; with no `sort` the list is newest first, and a name outside the list is a 422. Stored columns sort in SQL
+default) lists only the goals they may change (`mine=true`), and `type` only the goals of one type
+(`goal_types.only`). `GET /v1/goals` takes `sort` (`title`, `user`, `status`, `cost`, `budget`, `source`, `label`,
+`repos`, `created` or `started`) and `descending`, and orders every goal the filters match before it takes a page;
+with no `sort` the list is newest first, and a name outside the list is a 422. By `started`, a goal that has not
+started counts from when it was created. Stored columns sort in SQL
 (`store.GOAL_SORTS`, through `sorting.py`). The owner's name, cost and share of budget used sort in
 `worked_out_page`, from the values the rows show (`owner_names`, `goal_costs.Cache`); only the page's goals get full
 rows. A goal with nothing to sort by, such as no budget, no label or an unreadable cost, and a goal whose spend its

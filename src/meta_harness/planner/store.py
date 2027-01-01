@@ -1,7 +1,7 @@
 """The planner's Postgres store: goals and issue links."""
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import date, datetime
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -504,6 +504,8 @@ GOAL_SORTS: dict[str, sorting.Column] = {
     "label": "nullif(label, '')",
     "repos": "repos[1]",
     "created": "created_at",
+    # Not a column of the page. A goal that has not started counts from when it was created.
+    "started": "coalesce(started_at, created_at)",
 }
 # The columns the service orders, as their values are not stored: the owner's name, the cost and the budget used.
 WORKED_OUT_SORTS = ("user", "cost", "budget")
@@ -525,26 +527,36 @@ def page_goals(
     sort: str | None = None,
     descending: bool = False,
     system_health: bool | None = None,
+    keep: Callable[[dict], bool] | None = None,
+    ids: list[str] | None = None,
 ) -> tuple[list[dict], int]:
     """One page of goals, newest first, and how many match in all. limit None: every goal that matches. sort: one
     of GOAL_SORTS, ordering the whole list before the page is cut; the goals that tie, and a blank, keep newest first. A goal its owner deleted (goal_cleanup.py) is
     left out unless deleted is set. mine: only the goals whoever is asking may change (owners.may_change), as the
     Goals page's Only mine lists them; a sysadmin's list holds every user's goal without it. system_health: True
-    keeps only System health goals (audience sysadmin), False leaves them out, None keeps both."""
+    keeps only System health goals (audience sysadmin), False leaves them out, None keeps both. keep: a filter SQL
+    cannot make, such as a goal's type (goal_types.only). Every goal the other filters match is read and asked, and
+    the page and the count are of the ones it keeps. ids: only these goals."""
     conditions = (["status = ANY(%s)"] if statuses else []) + ([] if deleted else ["deleted_at IS NULL"])
     values: list = [statuses] if statuses else []
     if system_health is not None:
         conditions.append("audience = %s" if system_health else "audience IS DISTINCT FROM %s")
         values.append(owners.SYSADMIN)
+    if ids is not None:
+        conditions.append("id = ANY(%s)")
+        values.append(ids)
     where, params = _seen(f"WHERE {' AND '.join(conditions)}" if conditions else "", values, mine)
     tie = "created_at DESC, id"
     order = sorting.order_by(GOAL_SORTS, sort, descending, tie) if sort in GOAL_SORTS else tie
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"SELECT {ROW_COLUMNS} FROM planner.goal {where} ORDER BY {order} LIMIT %s OFFSET %s",
-            [*params, limit, offset],
+            [*params, *((None, 0) if keep else (limit, offset))],
         )
         rows = [_goal(row) for row in cur.fetchall()]
+        if keep:
+            kept = [row for row in rows if keep(row)]
+            return kept[offset:][:limit], len(kept)
         cur.execute(f"SELECT count(*) AS n FROM planner.goal {where}", params)
         return rows, cur.fetchone()["n"]
 

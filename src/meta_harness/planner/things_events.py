@@ -19,8 +19,10 @@ async def newest(
     """The newest events of these types that the person may read, newest first and no more than `most`, held to one
     task or one goal when one is named. The events service does the search, so no event is read twice.
 
-    source: what a conversation reads through (things.Source). goal, task: an id, "" for any. before: only the
-    events before this position, to read on from a page's last."""
+    source: what a conversation reads through (things.Source). goal, task: an id, "" for any. before: a position, for a
+    finder that reads further back from the last event it was given. A conversation with no event client has none."""
+    if source.events is None:
+        return []
     filters = {"event_type": ",".join(types)}
     if task:
         filters["task_id"] = task

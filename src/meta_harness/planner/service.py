@@ -210,6 +210,7 @@ from meta_harness.planner import (
     talk,
     talk_api,
     talk_tools,
+    task_attempts,
     user_keys_api,
     yolo,
     planning_spend,
@@ -244,7 +245,7 @@ from meta_harness.trackers import accounts as tracker_accounts
 from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import ASSIGNEE, Source, read_each
-from meta_harness.supervisor import explain, failures, ledger, pulls
+from meta_harness.supervisor import failures, ledger, pulls
 from meta_harness.supervisor.loop import PassResult, Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
 from meta_harness.health import assess as health_assess
@@ -2528,31 +2529,14 @@ def create_app(
         workspace. waiting says the task waits for an operator to pick one, and pickable which ones it waits on."""
         task = await asyncio.to_thread(tasks.get, task_id)
         with inbound.reading("the task's attempts", "Reload the page to try again"):
-            page = await asyncio.to_thread(events.read, 0, 500, task_id=task_id, event_type="attempt_finished")
-        found = []
-        for event in page["events"]:
-            p = event["payload"]
-            entry = {
-                "attempt": p.get("attempt"),
-                "run_id": event.get("run_id"),
-                "candidate": p.get("candidate"),
-                "decision": p.get("decision"),
-                "detail": p.get("detail"),
-                # What the attempt's failure was, in words, when a rule knows it (supervisor/explain.py).
-                # A run that handed its work over at its turn checkpoint (step_up) did not fail either.
-                "why": explain.named(p.get("detail"))
-                if p.get("decision") not in ("finished", "step_up") and p.get("detail")
-                else None,
-                "spent_usd": p.get("spent_usd"),
-                "files": [],
-                "patch": "",
-            }
-            if p.get("decision") == "finished" and event.get("run_id"):
+            found = await asyncio.to_thread(task_attempts.recorded, events, task_id)
+        for entry in found:
+            entry |= {"files": [], "patch": ""}
+            if entry["decision"] == "finished" and entry["run_id"]:
                 try:
-                    entry |= await code_hosts.workspace_diff(task_id, event["run_id"])
+                    entry |= await code_hosts.workspace_diff(task_id, entry["run_id"])
                 except Exception as err:  # noqa: BLE001 - one unreadable workspace says why and shows the rest
                     entry["patch"] = f"could not read the workspace: {err}"
-            found.append(entry)
         waiting = (
             task["status"] == "running" and not task.get("pr_url") and task.get("reason_kind") == "attempts_to_pick"
         )
@@ -3628,9 +3612,11 @@ def create_app(
         limit: int = Query(100, ge=1, le=1000),
         offset: int = Query(0, ge=0),
         mine: bool = False,
-        sort: Literal["title", "user", "status", "cost", "budget", "source", "label", "repos", "created"] | None = None,
+        sort: Literal["title", "user", "status", "cost", "budget", "source", "label", "repos", "created", "started"]
+        | None = None,
         descending: bool = False,
         system_health: bool | None = None,
+        of_type: str = Query("", alias="type"),
         q: str = Query("", max_length=goal_search.SEARCH_CHARS),
         who: str = Depends(operator),
     ) -> dict:
@@ -3638,46 +3624,57 @@ def create_app(
         one list that reads so (inbound.lists_every_goal). mine: only the goals the asker may change (Only mine on
         the Goals page, and every other list of goals in the console). sort: one of store.GOAL_SORT_NAMES, ordering
         every goal the filters match before the page is cut. system_health: true answers only System health goals, for
-        whoever reads them (access_levels.SYSTEM_GOAL); false leaves them out. q: a text to search by meaning. Of every
-        goal the filters match, the goal_search.MOST closest to it come back, the closest first, each with its
-        `similarity`, and the order and the page do not apply."""
+        whoever reads them (access_levels.SYSTEM_GOAL); false leaves them out. type: the name of a goal type
+        (goal_types.TYPES), for its goals only. q: a text to search by meaning. Of every goal the filters match, the
+        goal_search.MOST closest to it come back, the closest first, each with its `similarity`, and the order and the
+        page do not apply."""
         if system_health and not owners.reads_area(access_levels.SYSTEM_GOAL):
             raise inbound.NotAllowed(
                 "Only a sysadmin or a Muxxy dev can see System health goals.", "List your own goals instead."
             )
         statuses = status.split(",") if status else None
-
-        def everyone() -> list[dict]:
-            with app.state.pool.connection() as conn:
-                return store.page_goals(conn, statuses, None, 0, mine=mine, system_health=system_health)[0]
-
-        def page() -> dict:
-            if sort in store.WORKED_OUT_SORTS:
-                matching = everyone()
-                goals, total = worked_out_page(matching, sort, descending, limit, offset), len(matching)
-            else:
-                with app.state.pool.connection() as conn:
-                    goals, total = store.page_goals(
-                        conn,
-                        statuses,
-                        limit,
-                        offset,
-                        mine=mine,
-                        sort=sort,
-                        descending=descending,
-                        system_health=system_health,
-                    )
-            return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
-
+        held = {"mine": mine, "system_health": system_health, "of_type": of_type}
         # Every read of the database runs on the threads a plain `def` route runs on, so a list is served as one is,
         # and a search holds no thread while the model answers.
         if not (words := q.strip()):
-            return await run_in_threadpool(page)
+            return await run_in_threadpool(
+                goals_page, statuses, limit, offset, sort=sort, descending=descending, **held
+            )
         model = await run_in_threadpool(goal_search.embedding_model)
-        found = await goal_search.closest(words, await run_in_threadpool(everyone), model, gateway_transport)
+        everyone, _ = await run_in_threadpool(matching, statuses, None, **held)
+        found = await goal_search.closest(words, everyone, model, gateway_transport)
         shown = await run_in_threadpool(rows, [goal for _, goal in found])
         near = [{**goal, "similarity": similarity} for goal, (similarity, _) in zip(shown, found, strict=True)]
         return {"goals": near, "total": len(near), "offset": 0, "limit": goal_search.MOST}
+
+    def matching(
+        statuses: list[str] | None, limit: int | None, offset: int = 0, *, of_type: str = "", **asked: Any
+    ) -> tuple[list[dict], int]:
+        """One page of the goals whoever asks may see, as stored, and how many match in all (store.page_goals, which says
+        what each of `asked` does). of_type: the name of a goal type, for its goals only."""
+        keep = goal_types.only(of_type)
+        with app.state.pool.connection() as conn:
+            return store.page_goals(conn, statuses, limit, offset, keep=keep, **asked)
+
+    def goals_page(
+        statuses: list[str] | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        *,
+        sort: str | None = None,
+        descending: bool = False,
+        **held: Any,
+    ) -> dict:
+        """One page of the goals whoever asks may see, open and ended unless `statuses` names some, each as every list
+        shows it: `{goals, total, offset, limit}`. The goal list's route answers with it. It takes no request, so a
+        conversation can read it too: the newest goal from a document is `goals_page(limit=1, sort="started",
+        descending=True, of_type="spec")`. held: the other filters (`matching`)."""
+        if sort in store.WORKED_OUT_SORTS:
+            everyone, total = matching(statuses, None, **held)
+            goals = worked_out_page(everyone, sort, descending, limit, offset)
+        else:
+            goals, total = matching(statuses, limit, offset, sort=sort, descending=descending, **held)
+        return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
 
     def worked_out_page(everyone: list[dict], sort: str, descending: bool, limit: int, offset: int) -> list[dict]:
         """The page of these goals (newest first) ordered by a value `rows` works out: the owner's name, the cost
@@ -4752,6 +4749,8 @@ def create_app(
             goal=lambda goal_id: rows([load(goal_id)])[0],
             plan=plan_as_shown,
             search=lambda text: search(q=text, who=""),
+            goal_page=goals_page,
+            attempts=lambda task_id: task_attempts.recorded(events, task_id),
             issues=lambda goal_id: goal_issues(goal_id, ""),
         ),
         clients.scheduler(),

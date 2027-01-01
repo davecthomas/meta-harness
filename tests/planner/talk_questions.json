@@ -1,0 +1,43 @@
+{
+  "work": {
+    "goals": [
+      {"id": "g-export", "title": "Export button", "goal_type": "spec", "status": "met", "created_at": "2026-12-03T10:00:00+00:00", "started_at": "2026-12-04T10:00:00+00:00"},
+      {"id": "g-guide", "title": "Write a guide", "goal_type": "spec", "status": "canceled", "created_at": "2026-12-01T10:00:00+00:00", "started_at": "2026-12-01T11:00:00+00:00"},
+      {"id": "g-build", "title": "Speed up the build", "goal_type": "issues", "status": "active", "created_at": "2026-12-02T10:00:00+00:00", "started_at": "2026-12-05T10:00:00+00:00"}
+    ],
+    "tasks": [
+      {"id": "t-button", "goal_id": "g-export", "title": "Add the button", "status": "closed", "priority": 0, "pr_url": "https://github.com/acme/web/pull/2", "status_changed_at": "2026-12-07T22:57:00+00:00"},
+      {"id": "t-cache", "goal_id": "g-build", "title": "Add a cache", "status": "running", "priority": 9, "pr_url": "https://github.com/acme/web/pull/1", "status_changed_at": "2026-12-06T11:00:00+00:00"}
+    ],
+    "events": [
+      {"type": "plan_saved", "at": "2026-12-03T11:00:00+00:00", "payload": {"goal_id": "g-export", "version": 1, "source": "planned", "drafts": 2}},
+      {"type": "plan_approved", "at": "2026-12-04T10:00:00+00:00", "payload": {"goal_id": "g-export", "version": 1, "issues": []}},
+      {"type": "plan_saved", "at": "2026-12-05T09:00:00+00:00", "payload": {"goal_id": "g-build", "version": 1, "source": "planned", "drafts": 1}},
+      {"type": "attempt_finished", "task": "t-button", "at": "2026-12-06T09:59:00+00:00", "payload": {"attempt": 1, "candidate": "a", "decision": "finished", "detail": "", "spent_usd": "1"}},
+      {"type": "pull_request_created", "task": "t-button", "at": "2026-12-06T10:00:00+00:00", "payload": {"pr_url": "https://github.com/acme/web/pull/2", "created_at": "2026-12-06T10:00:00+00:00"}},
+      {"type": "pull_request_checks", "task": "t-button", "at": "2026-12-06T10:10:00+00:00", "payload": {"head_sha": "a1", "state": "failed", "failed": ["Lint"], "round": 1}},
+      {"type": "pull_request_reviewed", "task": "t-button", "at": "2026-12-06T10:20:00+00:00", "payload": {"round": 1, "verdict": "changes", "reviewer": "r", "head_sha": "a1", "findings": 2}},
+      {"type": "pull_request_checks", "task": "t-button", "at": "2026-12-06T10:30:00+00:00", "payload": {"head_sha": "b2", "state": "passed", "failed": [], "round": 2}},
+      {"type": "pull_request_reviewed", "task": "t-button", "at": "2026-12-06T10:40:00+00:00", "payload": {"round": 2, "verdict": "clean", "reviewer": "r", "head_sha": "b2", "findings": 0}},
+      {"type": "pull_request_created", "task": "t-cache", "at": "2026-12-06T11:00:00+00:00", "payload": {"pr_url": "https://github.com/acme/web/pull/1", "created_at": "2026-12-06T11:00:00+00:00"}},
+      {"type": "pull_request_merged", "task": "t-button", "at": "2026-12-07T22:00:00+00:00", "payload": {"pr_url": "https://github.com/acme/web/pull/2", "repo": "acme/web", "head_sha": "b2"}},
+      {"type": "merge_checks", "task": "t-button", "at": "2026-12-07T22:50:00+00:00", "payload": {"merge_sha": "m1", "state": "failed", "failed": ["Deploy"]}},
+      {"type": "task_status_changed", "task": "t-button", "at": "2026-12-07T22:57:00+00:00", "payload": {"from": "running", "to": "closed"}}
+    ]
+  },
+  "questions": [
+    {"question": "What was the last task that ran?", "tool": "task", "input": {"name": "most recent"}, "fact": {"title": "Add the button"}},
+    {"question": "What did the review say?", "after": {"tool": "task", "input": {"name": "most recent"}}, "tool": "task", "input": {}, "fact": {"parts.review.newest.0.says": "Review 2 of its pull request found nothing to change."}},
+    {"question": "How is my last goal going?", "tool": "goal", "input": {"name": "most recent"}, "fact": {"title": "Speed up the build"}},
+    {"question": "What's new?", "tool": "look", "input": {}, "fact": {"things.0.says": "Task Add the button finished."}},
+    {"question": "What happened with Speed up the build?", "tool": "look", "input": {"of": "Speed up the build"}, "fact": {"things.0.says": "PR acme/web#1 opened."}},
+    {"question": "What is the newest goal from a document?", "tool": "look", "input": {"kind": "goal", "which": "spec"}, "fact": {"things.0.name": "Export button"}},
+    {"question": "Which goal is Add the button part of?", "tool": "look", "input": {"kind": "goal", "of": "Add the button"}, "fact": {"things.0.name": "Export button"}},
+    {"question": "Which tasks are in review?", "tool": "look", "input": {"kind": "task", "which": "review"}, "fact": {"things.0.name": "Add a cache"}},
+    {"question": "Which plan changed last?", "tool": "look", "input": {"kind": "plan"}, "fact": {"things.0.goal": "Speed up the build"}},
+    {"question": "How did the last run go?", "tool": "look", "input": {"kind": "run"}, "fact": {"things.0.says": "It finished the work."}},
+    {"question": "What was the last pull request to merge?", "tool": "look", "input": {"kind": "pull_request", "which": "merged"}, "fact": {"things.0.says": "PR acme/web#2 merged."}},
+    {"question": "Tell me about the most recent CI checks", "tool": "look", "input": {"kind": "checks"}, "fact": {"things.0.says": "Checks failed on the default branch: Deploy."}},
+    {"question": "What was the most recent review?", "tool": "look", "input": {"kind": "review"}, "fact": {"things.0.name": "Review 2 of Add the button"}}
+  ]
+}

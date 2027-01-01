@@ -309,3 +309,84 @@ def test_route_requires_operator_and_serves_increasing_prefixes_up_to_5000(recor
         assert first["items"][0]["id"] == "e21" and first["items"][-1]["id"] == "e12"
         assert client.get(path, params={"limit": 0}).status_code == 422
         assert client.get(path, params={"limit": 5001}).status_code == 422
+
+
+class Log:
+    """An event service that holds these events and, like the real one, answers with the last ones before a position."""
+
+    def __init__(self, *events: dict) -> None:
+        self.events, self.read_before = events, []
+
+    def read(self, from_position: int = 0, limit: int = 500, before_position: int = 2**62, **filters: str) -> dict:
+        self.read_before.append(before_position)
+        assert filters == {"event_type": ",".join(feed.EVENT_TYPES)}
+        return {"events": [e for e in self.events if from_position < e["position"] < before_position][-limit:]}
+
+
+def _ids(answer: dict) -> list[str]:
+    return [item["id"] for item in answer["items"]]
+
+
+def test_the_latest_entry_is_given_however_old_it_is_and_the_last_day_leaves_it_out(records: feed.Records) -> None:
+    old = event(1, "goal_met", NOW - timedelta(days=40), goal_id="g")
+    log = Log(old)
+    assert feed.latest(log, 3, now=NOW) == {
+        "items": [
+            {"id": "e1", "at": old["time_utc"], "action": "goal_met", "line": ["Goal met: ", GOAL, "."], "context": []}
+        ],
+        "more": False,
+    }
+    assert len(log.read_before) == 1, "every event was on the first page"
+    assert feed.latest(Log(), 3, now=NOW) == {"items": [], "more": False}
+    reader = Mock()
+    reader.read.return_value = {"events": [old]}
+    assert feed.activity(reader, 3, NOW) == {"items": [], "more": False}
+
+
+def test_the_latest_stop_at_the_limit_newest_first_and_answer_as_the_last_day_does(records: feed.Records) -> None:
+    hours = [event(n, "goal_met", NOW - timedelta(hours=5 - n), goal_id="g") for n in range(1, 5)]
+    ahead = event(5, "goal_met", NOW + timedelta(hours=1), goal_id="g")
+    log, reader = Log(*hours, ahead), Mock()
+    reader.read.return_value = {"events": [*hours, ahead]}
+    assert _ids(feed.latest(log, 3, now=NOW)) == ["e4", "e3", "e2"]
+    for limit in (3, 4, 5):
+        assert feed.latest(log, limit, now=NOW) == feed.activity(reader, limit, NOW), limit
+
+
+def test_the_latest_are_read_a_page_back_at_a_time_until_there_are_enough(
+    records: feed.Records, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(feed, "PAGE_BACK", 2)
+    days = [event(n, "goal_met", NOW - timedelta(days=10 - n), goal_id="g") for n in range(1, 8)]
+    # Nothing of these two can be said, so the newest page gives no entry.
+    hidden = [event(n, "goal_met", NOW, goal_id="private") for n in (8, 9)]
+    log = Log(*days, *hidden)
+    found = feed.latest(log, 2, now=NOW)
+    assert _ids(found) == ["e7", "e6"] and found["more"]
+    assert log.read_before == [feed.LAST, 8, 6], "one page more than the two entries proves there are earlier ones"
+
+
+def test_the_latest_hold_an_older_event_that_happened_after_one_recorded_late(
+    records: feed.Records, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sweep that finds a merge of last month records it today, after what happened yesterday."""
+    monkeypatch.setattr(feed, "PAGE_BACK", 2)
+    month_ago = (NOW - timedelta(days=30)).isoformat()
+    log = Log(
+        event(1, "goal_met", NOW - timedelta(days=2), goal_id="g"),
+        event(2, "goal_met", NOW - timedelta(days=1), goal_id="g"),
+        event(3, "pull_request_merged", task="t", pr_url=URL, merged_at=month_ago),
+        event(4, "pull_request_merged", task="t", pr_url=URL, merged_at=month_ago),
+    )
+    assert _ids(feed.latest(log, 1, now=NOW)) == ["e2"]
+
+
+def test_the_latest_read_no_further_back_than_their_bound(
+    records: feed.Records, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Events that give no entry never make one question read the whole log, and the answer says some are left."""
+    monkeypatch.setattr(feed, "PAGE_BACK", 2)
+    monkeypatch.setattr(feed, "PAGES_BACK", 3)
+    log = Log(*(event(n, "goal_met", goal_id="private") for n in range(1, 21)))
+    assert feed.latest(log, 1, now=NOW) == {"items": [], "more": True}
+    assert log.read_before == [feed.LAST, 19, 17]

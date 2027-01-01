@@ -139,12 +139,13 @@ def test_the_lists_filters_narrow_a_search(world: World) -> None:
     client, _, _ = world
     root, ana = _user("root"), _user("ana")
     admin = _as(root, "admin")
-    running, met = _goal("Fix the login.", root), _goal("Fix the login page.", root, status="met")
+    running, met = _goal("Fix the login.", root), _goal("Fix the login page.", root, status="met", goal_type="spec")
     hers = _goal("Fix the login form.", ana)
     system = _goal("Fix the login crash.", owners.SYSTEM, audience=owners.SYSADMIN)
 
     assert set(_ids(_found(client, "login", admin))) == {running, met, hers, system}
     assert _ids(_found(client, "login", admin, status="met,canceled")) == [met]
+    assert _ids(_found(client, "login", admin, type="spec")) == [met]
     assert set(_ids(_found(client, "login", admin, mine="true"))) == {running, met, system}
     assert set(_ids(_found(client, "login", admin, system_health="false"))) == {running, met, hers}
     assert _ids(_found(client, "login", admin, system_health="true")) == [system]

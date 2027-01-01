@@ -209,6 +209,10 @@ def worked_out(goal: Mapping[str, Any], has_spec: bool) -> GoalType:
     return ISSUES
 
 
+class UnknownType(errors.YoursToFix):
+    """A list of goals was asked for by a name that is no goal type's."""
+
+
 @dataclasses.dataclass(frozen=True)
 class Stored:
     """What a goal stores of its type, its stop, its stage and how the stage it stopped after ended, each None when
@@ -247,6 +251,20 @@ def type_from(goal: Mapping[str, Any], kept: Stored) -> GoalType:
     before types had its type stored as the planner started, from the release that added the column. A row with none,
     which store.create saves only when it is given no type, works as its fields make it (worked_out)."""
     return _BY_NAME.get(kept.goal_type or "") or worked_out(goal, has_spec=False)
+
+
+def only(name: str) -> Callable[[Mapping[str, Any]], bool] | None:
+    """Whether a goal is of the type with this name, for a list narrowed to it (store.page_goals). None for no name,
+    which narrows nothing. Asked of each row, since a row may store no type (type_from).
+
+    Raises:
+        UnknownType: The name is no type's.
+    """
+    if not name:
+        return None
+    if (kind := _BY_NAME.get(name)) is None:
+        raise UnknownType(f"{name!r} is not a goal type.", f"Use one of {', '.join(_BY_NAME)}.")
+    return lambda goal: type_from(goal, kept_in(goal)) is kind
 
 
 def stop_from(goal: Mapping[str, Any], kept: Stored) -> str:
