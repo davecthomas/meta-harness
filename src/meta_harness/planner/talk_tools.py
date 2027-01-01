@@ -668,6 +668,19 @@ def _returns(session: Session, answers: list[dict[str, Any]], by_words: bool = F
             (session.by_words.add if by_words else session.by_words.discard)(str(answer["id"]))
 
 
+def page_of(session: Session, page: str) -> str:
+    """The id of a console page an answer may name: the page's own id when the console listed it for this
+    conversation and the person may open it, else "". The id is noted, so `open` takes it."""
+    if not page or session.catalog is None:
+        return ""
+    admin = works.current().is_admin
+    for one in session.catalog.entries(session.conversation):
+        if one.get("id") == page and _kind(one) == "page" and _may_use(one, admin):
+            _returns(session, [{"id": page}])
+            return page
+    return ""
+
+
 async def find(session: Session, given: dict[str, Any]) -> dict[str, Any]:
     """The entries that fit what the person said: the `most` best above the cutoff, held to what they may use. A
     sysadmin's entry that fits better than any they may use comes back with its words and no id. With no usable
