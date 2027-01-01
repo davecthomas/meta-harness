@@ -99,13 +99,13 @@ test("a goal that stands still in partial trouble says that it waits, and never 
   expect(screen.queryByText(/some checks may be late/)).toBeNull();
 });
 
-test("every part that shows a goal reads it again on a health change", () => {
-  // The store keeps one description for a path, the last one given. A part that described the goal with no health
-  // kind, as the command palette did, took the health change away from the goal's page.
-  expect(api.goal("g-1").about.on).toContain("health");
+test("a health event does not read a goal's row again", () => {
+  // A health event names no goal, so it would read every goal in view again. Production records about 50 per hour,
+  // and several each time a page with slow reads opens.
+  expect(api.goal("g-1").about.on).not.toContain("health");
 });
 
-test("a health change alone refreshes the problem on a goal, never a timer", async () => {
+test("the problem a goal fixes is read with the goal: a change to the goal reads it again, and no timer or health event does", async () => {
   fakeTime();
   const problem = { service: "planner", kind: "defect", message: "A write failed.", week_count: 3, last_seen: SAVED.created_at };
   const reads = vi.fn()
@@ -119,9 +119,10 @@ test("a health change alone refreshes the problem on a goal, never a timer", asy
   renderAt("/goals/g-1", <GoalPage />);
   const card = await screen.findByTestId("goal-health-problem");
   await pass(60 * 60_000);
+  await act(() => changed({ kinds: ["health", "needs"] }));
   expect(card.textContent).toContain("High priority defect");
   expect(reads).toHaveBeenCalledTimes(1);
-  await act(() => changed({ kinds: ["health"] }));
+  await act(() => changed({ kinds: ["goal"], goal: "g-1" }));
   expect(card.textContent).toContain("Expired");
   expect(reads).toHaveBeenCalledTimes(2);
 });
