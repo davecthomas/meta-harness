@@ -75,10 +75,10 @@ The pictures are mockups. Where a picture and the text differ, the text is right
 - In the code, `replacements._rows` and `_check` take only models that are going away. They gain the newer versions as a
   second source. `_swapped` is reused.
 - **A new model can code on the day it arrives.** Muxxy caps how long one reply can be. `config/output_limits.json`
-  holds a number for each model and a default for the rest. A run already uses the default. But validation fails for a model
-  that has no number of its own. Those checks go: in `routing.validate`, `kinds.check_tiers`, `replacements._problem`,
-  `ai_models._tier_choices` and the console's `hasCodingLimit`. `_problem` keeps the line that maps coding to
-  completions. Text that says a coding model needs a limit goes too.
+  holds a number for each model and a default for the rest. A run already uses the default. But validation fails for a
+  model that has no number of its own. Those checks go: in `routing.validate`, `kinds.check_tiers`,
+  `replacements._problem`, `ai_models._tier_choices` and the console's `hasCodingLimit`. `_problem` keeps the line
+  that maps coding to completions. Text that says a coding model needs a limit goes too.
 - **The default reply length rises from 8,192 tokens to 64,000**, since a coding reply can be longer than 8,192. Every
   model on offer today has its own number, so this changes no run. `tests/config/test_output_limits.py` checks
   that Claude calls over its limit are streamed, and now checks the default too.
