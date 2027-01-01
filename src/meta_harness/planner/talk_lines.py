@@ -54,6 +54,8 @@ TOPICS = {
     "goal": "a goal",
     "plan": "a goal's plan",
     "task": "a task",
+    # With no kind. With one, the line names the kind, which is its label (_topic).
+    "look": "what is new",
     "page": "the page you have open",
     "find": "what Muxxy can do for you",
 }
@@ -76,7 +78,8 @@ class Line:
     # The conversation, by the id the planner gave it as it started.
     conversation: str
     ended: str
-    # The tool the model called, "" for a reply with no tool call; for `run`, the command's id and label.
+    # The tool the model called, "" for a reply with no tool call; for `run`, the command's id and label; for `look`,
+    # the kind of thing as its label.
     tool: str = ""
     command: str = ""
     label: str = ""
@@ -134,7 +137,7 @@ def ended(result: dict[str, Any], failed: bool, took: talk_tools.Took) -> str:
 def _topic(line: Line) -> str:
     if line.about_title and line.tool in NAMED:
         return NAMED[line.tool].format(line.about_title)
-    return TOPICS.get(line.tool, "")
+    return line.label or TOPICS.get(line.tool, "")
 
 
 def _says(line: Line) -> str:
