@@ -288,11 +288,11 @@ def test_the_model_is_told_of_each_row_of_the_table_as_it_stands(checks, monkeyp
         [schema] = [one for one in talk_tools.schemas() if one["name"] == "look"]
         return schema["input_schema"]["properties"]
 
-    assert told()["kind"]["enum"] == list(things.ROWS) and "deploy" not in told()["kind"]["enum"]
+    assert told()["kind"]["enum"] == list(things.ROWS) and "parcel" not in told()["kind"]["enum"]
     assert "`checks`: checks, CI" in told()["kind"]["description"]
     assert "`task` takes running, done" in told()["which"]["description"]
-    monkeypatch.setitem(things.ROWS, "deploy", things.Row("deploy", ("deploy", "release"), checks))
-    assert "deploy" in told()["kind"]["enum"] and "`deploy`: deploy, release" in told()["kind"]["description"]
+    monkeypatch.setitem(things.ROWS, "parcel", things.Row("parcel", ("parcel", "box"), checks))
+    assert "parcel" in told()["kind"]["enum"] and "`parcel`: parcel, box" in told()["kind"]["description"]
 
 
 def test_what_to_say_after_a_look_is_to_see_the_first_and_hear_of_each():
