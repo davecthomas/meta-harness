@@ -11,7 +11,7 @@ from planner.test_talk_page import PAGES
 from planner.test_talk_tools import TASKS, session  # noqa: F401
 
 from meta_harness import display
-from meta_harness.planner import overview_activity, talk_catalog, talk_lines, talk_page, talk_tools, things
+from meta_harness.planner import overview_activity, talk_catalog, talk_lines, talk_page, talk_tools, things, things_more
 
 # Long past, so nothing here is from the last day.
 AT = "2025-03-04T18:30:00+00:00"
@@ -299,6 +299,11 @@ async def test_a_look_line_keeps_the_goal_or_the_task_it_was_held_to(talking, ch
     took = talk_tools.Took()
     await talk_tools.answer(talking, "look", {"kind": "checks", "of": "Fix the test"}, took)
     assert took.found == talk_tools.Found("task", "t-2", "Fix the test")
+
+
+def test_the_model_is_told_that_issues_of_no_named_goal_are_of_the_goals_started_last():
+    [schema] = [one for one in talk_tools.schemas() if one["name"] == "look"]
+    assert f"those of the {things_more.GOALS} goals that started last" in schema["description"]
 
 
 def test_the_model_is_told_of_each_row_of_the_table_as_it_stands(checks, monkeypatch):
