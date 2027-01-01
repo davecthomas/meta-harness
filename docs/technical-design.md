@@ -3649,7 +3649,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   | `plan` | A version of a goal's plan | `plan_saved`, `plan_approved` | The goal's Plan tab |
   | `plan_review` | A review of one plan version | `plan_review_finished` | The goal's Plan tab |
   | `document_review` | A review of one version of a goal's document | `document_review_finished` | The goal's Overview tab |
-  | `update` | One of a goal's updates | `goal_update_written` | The goal's Overview tab |
+  | `update` | One of a goal's updates | The saved updates of a goal named, else `goal_update_written` | The goal's Overview tab |
   | `issue` | One of a goal's issues | The issues its Work tab shows | The goal's Work tab |
   | `task` | A task | The task list | The task |
   | `run` | A run of a task that ended | The task's attempts | The task's Attempts tab |
@@ -3663,8 +3663,9 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   and a document review say what their saved row says, as their page does, so no answer here asks a model.
 
   `look` gives up to eight things of a kind and says whether there are more. It also says so when a search stopped
-  before it had looked everywhere: with no goal named, `issue` reads the five goals that started last. With no kind,
-  `look` gives what is new: the Overview's activity, however old.
+  before it had looked everywhere. With no goal named, `issue` reads the five goals that started last. A search of
+  events stops after five pages: of nine events each for `plan_review`, `document_review` and `update`, and of 200
+  merge records for `deploy`. With no kind, `look` gives what is new: the Overview's activity, however old.
 
   The `goal`, `plan` and `task` tools add what the page shows beside their own answer (`things.card`): when it
   happened, the newest things of each kind that belongs to it, and the page of each.
@@ -3673,7 +3674,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   must hold. The test runs each call with no model, and fails a kind that has no question.
 - **Most recent.** In place of a name, `most recent` is the newest one, ended or not, for a question and a change
   alike: the goal that started last, or was created last when it has not started, and the task whose status changed
-  last. `most recent started` and `most recent created` go by that one time.
+  last. `most recent started` is the one that started last, and `most recent created` the one created last.
 - **A question Muxxy cannot answer.** The skill has Muxxy call `find` before it says so. A `find` that finds nothing
   ends its line as `missed` (What Muxxy understood, below), so the log shows how often Muxxy had no answer.
   It keeps no words of the question.
