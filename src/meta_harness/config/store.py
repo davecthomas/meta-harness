@@ -519,7 +519,9 @@ def _insert(
 
 
 def announce(events: Any, saved: dict[str, Any], who: str) -> None:
-    """Sends the `config_changed` event of a version just made active."""
+    """Sends the `config_changed` event of a version just made active. A pass it wakes in another service reads the goals
+    from this one at once, so the budget policy they are shown by is read anew first."""
+    budget_policy(fresh=True)
     events.emit(
         "config_changed",
         {name: saved[name] for name in ("kind", "version", "origin", "note", "rolled_back_from")},

@@ -262,8 +262,9 @@ def test_give_ups_spread_wider_than_the_window_or_with_a_success_between_are_no_
 
 def test_a_down_system_nothing_has_tried_for_a_window_is_tried_by_one_and_a_failure_puts_it_back_down():
     seen = [outside.Seen("model_provider", at, False) for at in (0.0, 10.0, 20.0)]
+    assert outside.fold(seen, now=30.0).of("model_provider").quiet_at == 320.0, "for who waits for that moment"
     quiet = outside.fold(seen, now=400.0).of("model_provider")
-    assert not quiet.down and quiet.unsettled and quiet.recovered_at is None
+    assert not quiet.down and quiet.unsettled and quiet.recovered_at is None and quiet.quiet_at is None
     again = outside.fold([*seen, outside.Seen("model_provider", 410.0, False)], now=420.0).of("model_provider")
     assert again.down and again.since == 0.0, "one failure after the quiet is enough: nothing worked since"
     worked = outside.fold([*seen, outside.Seen("model_provider", 410.0, True)], now=420.0).of("model_provider")
