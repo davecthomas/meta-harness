@@ -619,8 +619,9 @@ def _looks_for(kind: str, which: str) -> None:
 
 async def _belonging(session: Session, name: str, kind: str) -> tuple[Found | None, dict[str, Any] | None]:
     """The goal or the task that things of a kind belong to, or what to tell the model in its place. The words are
-    matched against goals and tasks alike, as `meant` matches one of them. A kind that is no part of a task belongs to
-    a goal: a goal is looked for first, and a task stands for its goal."""
+    matched against goals and tasks alike, as `meant` matches one of them: a whole title first. A kind that is no part
+    of a task belongs to a goal: words that are no title are looked for in goals first, and a task stands for its
+    goal."""
     task_row = things.ROWS.get("task")
     of_task = not kind or (task_row is not None and kind in task_row.parts)
     if name.casefold() == OPEN_PAGE or name.casefold() in RECENT:
@@ -631,8 +632,9 @@ async def _belonging(session: Session, name: str, kind: str) -> tuple[Found | No
     else:
         found = await asyncio.to_thread(reads(session).search, name)
         goals_fit, tasks_fit = ([(each, one) for one in found.get(f"{each}s") or []] for each in ("goal", "task"))
-        fits = [*goals_fit, *tasks_fit] if of_task else goals_fit or tasks_fit
-        fit, instead = _fitting(name, _meant_by_title(session, _same(name, fits)) or fits, "goal or task")
+        both = [*goals_fit, *tasks_fit]
+        fits = both if of_task else goals_fit or tasks_fit
+        fit, instead = _fitting(name, _meant_by_title(session, _same(name, both)) or fits, "goal or task")
         about, one = fit or ("", None)
     if one is None:
         return None, instead
