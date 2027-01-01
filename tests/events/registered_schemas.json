@@ -6148,5 +6148,39 @@
       "waiting_on"
     ],
     "additionalProperties": true
+  },
+  "plan_collecting v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "step": {
+        "type": "string"
+      },
+      "sized": {
+        "type": "integer"
+      },
+      "of": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "goal_id",
+      "step"
+    ],
+    "additionalProperties": true
+  },
+  "plan_approval_finished v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id"
+    ],
+    "additionalProperties": true
   }
 }

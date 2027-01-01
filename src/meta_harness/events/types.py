@@ -2583,8 +2583,8 @@ REGISTRY: list[EventType] = [
             ["goal_id", "version", "source", "drafts"],
         ),
     ),
-    # An approval of a goal's plan began creating its tasks, and one that stopped before it finished. A
-    # finished one is plan_approved. Both tell a page showing the goal to read it again.
+    # An approval of a goal's plan began creating its tasks, and one that stopped before it finished. The plan of one
+    # that created them all is plan_approved. Both tell a page showing the goal to read it again.
     EventType("plan_approval_started", 1, _object({"goal_id": {"type": "string"}}, ["goal_id"])),
     EventType(
         "plan_approval_stopped",
@@ -2648,6 +2648,25 @@ REGISTRY: list[EventType] = [
     # The workflow of a running task held for an answer wrote the task again: it took the answer, so the task waits no
     # more, or waits for what is short now. waiting_on: what it waits for, empty for nothing.
     EventType("task_wait_changed", 1, _object({"waiting_on": {"type": "string"}}, ["waiting_on"]), "short"),
+    # What Muxxy does with a goal's ended planning run before it saves the plan moved on (planner/planning.py step):
+    # reading, sizing (sized of `of` tasks so far) or writing.
+    EventType(
+        "plan_collecting",
+        1,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "step": {"type": "string"},
+                "sized": {"type": "integer"},
+                "of": {"type": "integer"},
+            },
+            ["goal_id", "step"],
+        ),
+        "short",
+    ),
+    # An approval of a goal's plan is over: its tasks exist, and the goal went on. One that stopped is
+    # plan_approval_stopped.
+    EventType("plan_approval_finished", 1, _object({"goal_id": {"type": "string"}}, ["goal_id"])),
     EventType(
         "kill_switch_changed",
         1,
@@ -2834,9 +2853,11 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "outside_observed": ("outside", "needs"),
     "overview_question_answered": (),
     "overview_report_written": ("report",),
+    "plan_approval_finished": ("plan", "goal", "needs"),
     "plan_approval_started": ("plan", "needs"),
     "plan_approval_stopped": ("plan", "needs"),
     "plan_approved": ("plan", "goal", "needs"),
+    "plan_collecting": ("plan",),
     "plan_findings_settled": ("plan", "needs"),
     "plan_fix_accepted": ("plan", "needs"),
     "plan_fix_dismissed": ("plan", "needs"),

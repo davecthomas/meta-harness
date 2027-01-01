@@ -4,7 +4,7 @@ import { TicketText } from "../../components/TicketText";
 import { useNow } from "../../clock";
 import { speaking } from "../speech/SpeakButton";
 import { useEffect, useMemo, useState, useRef } from "react";
-import { readNow, shown as held, useData } from "../../data";
+import { readNow, useData } from "../../data";
 import { Anchor, Badge, Button, Card, Checkbox, Code, Collapse, Group, List, Loader, Modal, Paper, Select, SegmentedControl, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
 import { IconCheck, IconChevronDown, IconChevronRight, IconEdit, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -36,10 +36,6 @@ import { dateTimeWithZone, durationWords } from "../../display";
 import { Notice } from "../../components/Notice";
 
 const CHECKS = /^##\s+acceptance checks\s*$/im;
-// While the planner drafts, how often the plan is read again for its draft.
-const DRAFTING = { ms: 5000, why: "the planning task's draft lands with no event that names its steps" };
-// While an approval creates the plan's tasks, how often the count is read again, in view or not.
-const APPROVING = { ms: 2000, why: "an approval creates its tasks one by one, and the count moves with no event of its own", always: true };
 
 // The drafts with each one after the drafts it depends on, otherwise as given. A cycle is left as it stands:
 // the planner names it among the plan's reasons.
@@ -327,11 +323,9 @@ export function useTrackNewTasks(): [boolean, (track: boolean) => void] {
 export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal: Goal; onApproved: () => void; embedded?: boolean; onShown?: (plan: Plan | null) => void }) {
   // An approval this page started, or found running: its tasks are being created, and the count is watched.
   const [watching, setWatching] = useState(false);
-  // The plan, read through the store, which reads it again when it changes. It is also read on a pace while the
-  // plan last read says the planner drafts, or an approval creates its tasks.
-  const last = held(api.goalPlan(goal.id));
-  const pace = watching || last?.approving ? APPROVING : last?.planning_task_id || last?.decision?.state === "waiting" ? DRAFTING : undefined;
-  const read = useData(api.goalPlan(goal.id, pace));
+  // The plan, read through the store, which reads it again when it changes: at each step the planner takes on its
+  // draft, and at each task an approval creates.
+  const read = useData(api.goalPlan(goal.id));
   const shown = read.data;
   // A Plan again the goal's needs offer is drawn there, once (needOwners.ts).
   const needsHere = useGoalNeeds()(goal.id);
@@ -364,14 +358,14 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   // Planning with no plan and no planning task yet: the task waits its turn (for a sandbox, say). The server
   // serves that as the decision's state, and the page looks again for the task.
   const waiting = shown?.decision?.state === "waiting";
-  // YOLO stopped on the plan, and it waits for its owner. Nothing is at work on it, so it is read on no pace.
+  // YOLO stopped on the plan, and it waits for its owner. Nothing is at work on it.
   const yoloStopped = shown?.decision?.state === "stopped";
   // The clock the planning times are told by, new each second.
   const now = useNow();
 
   // An approval writes each new task to the tracker, which can outlast the browser's wait for an answer. So
-  // the page does not wait on the answer: it reads the plan again every two seconds, shows how many tasks
-  // exist so far, and ends when the goal has started or the approval says why it stopped.
+  // the page does not wait on the answer: it reads the plan as each task is created, shows how many exist so far,
+  // and ends when the goal has started or the approval says why it stopped.
   const approving = watching || !!shown?.approving;
   useEffect(() => {
     if (!watching || !shown) return;
