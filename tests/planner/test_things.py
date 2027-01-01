@@ -3,6 +3,8 @@ and finished or not, and the card a goal's, a plan's and a task's answer carries
 
 from __future__ import annotations
 
+import dataclasses
+
 import jsonschema
 import pytest
 
@@ -252,8 +254,26 @@ async def test_a_review_says_what_its_round_found():
 
 
 async def test_a_plan_is_a_version_said_as_saved_or_approved():
-    found = await things_work.plans(_source(*TOLD), goal="g-2", most=8)
-    assert [one["says"] for one in found] == ["Plan approved for Export button.", "Version 1 of the plan was saved."]
+    found = await things_work.plans(_source(*TOLD), most=8)
+    assert [one["says"] for one in found] == [
+        "Version 1 of the plan was saved.",
+        "Plan approved for Export button.",
+        "Version 1 of the plan was saved.",
+    ]
+
+
+async def test_the_plan_of_a_named_goal_gives_it_no_title_and_reads_no_goal_for_one():
+    source = _source(*TOLD)
+
+    def no_read(*given: object) -> dict:
+        raise AssertionError("a goal was read for a title nobody is told")
+
+    source.reads = dataclasses.replace(source.reads, goal=no_read, goals=no_read, every_goal=no_read)
+    found = await things.look(source, "plan", goal="g-2", most=8)
+    assert [(one["name"], one["says"], "goal" in one) for one in found["things"]] == [
+        ("Version 2 of the plan", "Plan approved for this goal.", False),
+        ("Version 1 of the plan", "Version 1 of the plan was saved.", False),
+    ]
 
 
 @pytest.mark.parametrize("decision", sorted(said.RUN_ENDED))
@@ -268,6 +288,34 @@ async def test_a_finder_reads_further_back_until_it_has_enough(monkeypatch):
     source = _source(_checks(1, "07T10:00", "b", "passed"), *newer)
     assert len(await things_work.checks(source, task="t-1", most=2)) == 2
     assert source.events.reads == 4
+
+
+@pytest.mark.parametrize(
+    ("which", "page"), [("", "EVENTS_PER_READ"), ("closed", "EVENTS_PER_NARROWED_READ")], ids=["any", "narrowed"]
+)
+async def test_a_search_stops_at_its_last_read_and_says_there_may_be_more(monkeypatch, which, page):
+    monkeypatch.setattr(things_work, page, 1)
+    monkeypatch.setattr(things_work, "READS_MOST", 3)
+    # One pull request, recorded again and again, so a search for two never has enough.
+    told = [
+        _pull("pull_request_created", 1, f"08T10:{n:02}", created_at=f"2026-12-06T11:{n:02}:00+00:00") for n in range(6)
+    ]
+    source = _source(*told)
+    found = await things.look(source, "pull_request", which=which, most=1)
+    assert source.events.reads == 3
+    assert len(found["things"]) == (0 if which else 1) and found["more"] is True
+    # One read more than the history holds reaches its end, so the answer is whole.
+    monkeypatch.setattr(things_work, "READS_MOST", 7)
+    assert (await things.look(source, "pull_request", which=which, most=1))["more"] is False
+
+
+async def test_a_card_gives_no_count_of_a_search_that_stopped_early(monkeypatch):
+    monkeypatch.setattr(things_work, "EVENTS_PER_READ", 1)
+    monkeypatch.setattr(things_work, "READS_MOST", 2)
+    told = [_checks(1, "08T09:00", "a", "passed"), *(_checks(1, f"08T10:{n:02}", "b", "none") for n in range(2))]
+    checks = _parts(await _card_of_task(_source(*told), 1))["checks"]
+    # It passed over records of no outcome and never reached the one that has one, so it does not say there is none.
+    assert checks["more"] is True and "count" not in checks and checks["newest"] == []
 
 
 async def test_what_belongs_to_a_task_the_person_may_not_read_is_left_out():
@@ -334,6 +382,22 @@ async def test_a_goals_card_names_its_newest_tasks_finished_ones_too_and_no_more
     part = _parts(await things.card(source, "goal", things_work.goal_thing(GOALS[1]), most=talk_tools.MOST))["task"]
     assert [one["name"] for one in part["newest"]] == [f"Task {n}" for n in range(21, 21 - talk_tools.MOST, -1)]
     assert part["newest"][0]["says"] == "Task 21 finished." and part["more"] is True
+
+
+async def test_a_goals_card_counts_every_task_read_before_and_writes_out_only_the_most(monkeypatch):
+    written: list[str] = []
+    heard = things.heard
+
+    def counted(of: things.Row, one: dict, zone: str = "") -> dict:
+        written.append(one["name"])
+        return heard(of, one, zone)
+
+    monkeypatch.setattr(things, "heard", counted)
+    known = [things_work.task_thing(_task(n, "closed", "2026-12-07T10:00:00+00:00")) for n in range(12)]
+    goal = things_work.goal_thing(GOALS[1])
+    part = _parts(await things.card(_source(), "goal", goal, most=3, known={"task": known}))["task"]
+    assert part["count"] == 12 and [one["name"] for one in part["newest"]] == ["Task 0", "Task 1", "Task 2"]
+    assert written == ["Task 0", "Task 1", "Task 2"]
 
 
 async def test_every_page_of_the_work_is_one_id_and_each_part_is_a_kind():

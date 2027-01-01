@@ -42,6 +42,8 @@ SAVED, APPROVED = "plan_saved", "plan_approved"
 # How many events one read asks for: a thing has several, and some record nothing a person is told of. A search for only
 # the closed pull requests, say, passes over the rest, so each of its reads asks for more.
 EVENTS_PER_READ, EVENTS_PER_NARROWED_READ = 100, 500
+# The most reads one search makes, since a person waits on the answer: the newest 1,000 events, or 5,000 when narrowed.
+READS_MOST = 10
 
 
 def _moment(at: Any) -> datetime:
@@ -203,10 +205,12 @@ async def _recorded(
     source: Any, types: tuple[str, ...], take: Take, titles: Titles, *, goal: str, task: str, which: str, most: int
 ) -> list[Thing]:
     """The newest things these events record, each once, as its newest record by when it happened says it. It reads
-    further back until it has `most`, since several events can record one thing and some record none."""
+    further back until it has `most`, since several events can record one thing and some record none. A search that made
+    READS_MOST reads gives what it has as things_events.StoppedEarly."""
     found: dict[str, Thing] = {}
     before, page = things_events.NEWEST, EVENTS_PER_NARROWED_READ if which else EVENTS_PER_READ
-    while True:
+    fits: list[Thing] = []
+    for _ in range(READS_MOST):
         events = await things_events.newest(source, types, goal=goal, task=task, most=page, before=before)
         known = await asyncio.to_thread(titles, events)
         for event in events:
@@ -221,6 +225,7 @@ async def _recorded(
         if len(fits) >= most or len(events) < page:
             return _newest(fits, most)
         before = events[-1]["position"]
+    return things_events.StoppedEarly(_newest(fits, most))
 
 
 def _task_titles(source: Any, task: str) -> Titles:
@@ -316,7 +321,8 @@ async def reviews(source: Any, *, goal: str = "", task: str = "", which: str = "
 
 
 def _plan(event: dict[str, Any], known: dict[str, str]) -> Thing | None:
-    """A version of a goal's plan: approved, in the words of the Overview's activity, or saved."""
+    """A version of a goal's plan: approved, in the words of the Overview's activity, or saved. A goal with no title is
+    the one the search was held to."""
     payload = event["payload"]
     goal, version = str(payload.get("goal_id") or ""), int(payload["version"])
     if goal not in known:
@@ -325,7 +331,9 @@ def _plan(event: dict[str, Any], known: dict[str, str]) -> Thing | None:
     return {
         "id": f"{goal}/{version}",
         "name": _of(f"Version {version} of the plan", known[goal]),
-        "says": f"{approved}{known[goal]}." if event["event_type"] == APPROVED else said.plan_saved(version),
+        "says": f"{approved}{known[goal] or 'this goal'}."
+        if event["event_type"] == APPROVED
+        else said.plan_saved(version),
         "at": event.get("time_utc"),
         "goal_id": goal,
         "task_id": "",
@@ -334,12 +342,13 @@ def _plan(event: dict[str, Any], known: dict[str, str]) -> Thing | None:
 
 
 async def plans(source: Any, *, goal: str = "", task: str = "", which: str = "", most: int) -> list[Thing]:
-    """The versions of the goals' plans by when each was saved or approved. task: only its goal's."""
+    """The versions of the goals' plans by when each was saved or approved. task: only its goal's. A search held to one
+    goal gives it no title, as _task_titles gives a named task none, so nothing is read for one."""
     only = await _goal_of(source, goal, task)
     if task and not only:
         return []
-    rows = [await asyncio.to_thread(source.reads.goal, only)] if only else await asyncio.to_thread(goal_rows, source)
-    known = {str(row["id"]): goal_title(row) for row in rows}
+    rows = [] if only else await asyncio.to_thread(goal_rows, source)
+    known = {only: ""} if only else {str(row["id"]): goal_title(row) for row in rows}
     return await _recorded(
         source, (SAVED, APPROVED), _plan, lambda events: known, goal=only, task="", which=which, most=most
     )
