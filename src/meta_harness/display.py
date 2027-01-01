@@ -284,6 +284,20 @@ def day(
     return babel_dates.format_skeleton("MMMd", shown, locale=_locale(locale))
 
 
+def day_time(
+    value: dt.datetime | str,
+    *,
+    now: dt.datetime | str | None = None,
+    locale: str | None = None,
+    zone: str | None = None,
+) -> str:
+    """A day and a time as a person says when something happened, in the time zone: "Today, 9:14 AM",
+    "Yesterday, 4:57 PM", else "Dec 18, 3:04 PM"; de-DE "18. Dez., 15:04"."""
+    joined = str(_locale(locale).datetime_formats["medium"])
+    shown = _time(value, locale, zone, False)
+    return joined.replace("{1}", day(value, now=now, locale=locale, zone=zone)).replace("{0}", shown)
+
+
 def _half_up(value: float) -> int:
     """A count rounded half up, as a person rounds it: 2.5 is 3."""
     return int(_rounded(value, 0))

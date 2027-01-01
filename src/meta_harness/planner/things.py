@@ -1,0 +1,115 @@
+"""The kinds of thing a goal's page and a task's page show, and how each is found and said
+(docs/specs/voice-says-what-the-console-shows.md).
+
+`ROWS` holds one row for each kind: the words people use for it, how its things are found newest first, what a
+person may narrow it by, the kinds that belong to one, and the page that shows one. `look` gives the newest things
+of a kind as Muxxy says them, finished or not.
+
+Both read through the clients a conversation holds, as the person asking, so the row rules and
+`owners.event_clause` decide what they get. A finder lives in a module of finders (things_work.py) and imports
+nothing from here, so a new kind is a new finder and one row below. A kind with no list route is found by its
+events, through `things_events.newest`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from meta_harness import display, errors
+
+# One thing as a finder gives it. It holds:
+#   `id`       what tells it from the others of its kind;
+#   `name`     what it is called, with the task or the goal it belongs to when its own name does not say;
+#   `says`     where it stands, in one sentence of said.py;
+#   `at`       the time that counts, as the service wrote it;
+#   `goal_id`, `task_id`  the goal and the task it belongs to, "" for none;
+#   `goal`, `task`        their titles, "" when the read did not give them.
+# A finder may add keys of its own, which `look` leaves out.
+Thing = dict[str, Any]
+
+
+class Source(Protocol):
+    """What a finder reads through: the clients and reads of a conversation (talk_tools.Session)."""
+
+    # The Task API client and the event client.
+    tasks: Any
+    events: Any
+    # The planner's own reads of goals and plans (talk_tools.Reads).
+    reads: Any
+    # The person's own time zone, "" for the deployment's.
+    zone: str
+
+
+class Finder(Protocol):
+    """Finds the newest things of one kind, newest first, finished or not, and no more than `most`.
+
+    goal, task: the id of the goal or the task they must belong to, "" for any. which: one of the row's `narrows`
+    words, "" for all."""
+
+    def __call__(self, source: Source, *, goal: str, task: str, which: str, most: int) -> Awaitable[list[Thing]]: ...
+
+
+@dataclass(frozen=True)
+class Row:
+    """One kind of thing."""
+
+    # The kind's one word, which a tool takes.
+    name: str
+    # The words people use for it. The first is how a line of What Muxxy understood names it.
+    called: tuple[str, ...]
+    # Where its things are read.
+    found: Finder
+    # The words a person may narrow the kind by, each a value of one of its fields.
+    narrows: tuple[str, ...] = ()
+    # The kinds that belong to one, in the order a card gives them.
+    parts: tuple[str, ...] = ()
+    # The console page that shows one, by the id the console gives the page (console/src/features/speech/pages.ts),
+    # such as `task.checks`. "" for none.
+    page: str = ""
+
+
+# Every kind, by its name. A row is added here and its finder written beside its kind's reads.
+ROWS: dict[str, Row] = {}
+
+
+class NoSuchKind(errors.YoursToFix):
+    """A kind, or a word to narrow one by, that the table does not hold."""
+
+
+def row(kind: str, which: str = "") -> Row:
+    """The row of a kind, checked against what it may be narrowed by."""
+    found = ROWS.get(kind)
+    if found is None:
+        raise NoSuchKind(f"There is no kind of thing named {kind}.", f"Use one of: {', '.join(ROWS)}.")
+    if which and which not in found.narrows:
+        remedy = f"Use one of: {', '.join(found.narrows)}." if found.narrows else "Leave `which` out."
+        raise NoSuchKind(f"A {found.called[0]} cannot be narrowed by {which}.", remedy)
+    return found
+
+
+def heard(of: Row, one: Thing, zone: str = "") -> dict[str, Any]:
+    """One thing as Muxxy is given it: what it is called, where it stands, when, and the page that shows it with the
+    goal and the task that page is about."""
+    told = {"name": one.get("name") or "", "says": one.get("says") or ""}
+    if one.get("at"):
+        told["when"] = display.day_time(one["at"], zone=zone or None)
+    for key in ("goal", "task"):
+        if one.get(key):
+            told[key] = one[key]
+    return {**told, "page": of.page} if of.page else told
+
+
+async def look(
+    source: Source, kind: str, *, goal: str = "", task: str = "", which: str = "", most: int
+) -> dict[str, Any]:
+    """The newest things of a kind, newest first and finished or not: up to `most` as Muxxy says them, and whether
+    there are more. goal, task: the id of the goal or the task they belong to."""
+    of = row(kind, which)
+    found = await of.found(source, goal=goal, task=task, which=which, most=most + 1)
+    return {
+        "kind": kind,
+        "things": [heard(of, one, source.zone) for one in found[:most]],
+        "more": len(found) > most,
+    }

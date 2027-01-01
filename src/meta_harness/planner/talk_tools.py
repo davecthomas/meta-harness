@@ -89,6 +89,9 @@ class Session:
     # The page the person has open. Only the console's `page` frame sets it (talk.py), so it holds whatever a tool
     # speaks of.
     page: talk_page.Open = field(default_factory=talk_page.Open)
+    # The person's own time zone, such as "America/Chicago", as the console sent it when the conversation opened.
+    # "" until it is sent: a time is then written in the deployment's zone.
+    zone: str = ""
     # The goal and the task the conversation is on: the ones a tool last spoke of, or the ones on a page the person
     # opened since. A tool called with no name answers about these, so "it" needs no name.
     goal: str = ""
