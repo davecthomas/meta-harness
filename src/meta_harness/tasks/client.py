@@ -238,6 +238,17 @@ class TaskClient:
             params["pr"] = "true" if pr else "false"
         return self._call("GET", "/v1/tasks", params=params)
 
+    def newest(self, limit: int, goal_id: str | None = None, stage: str | None = None) -> dict:
+        """The tasks whose status changed last, newest first, finished or not: {tasks, total, offset, limit}. It is the
+        Tasks page's list in its Last updated order, so it holds no deploy's smoke task, unlike `page`. goal_id: one
+        goal's tasks. stage: only the tasks in this stage (shown.STAGES)."""
+        params: dict[str, Any] = {"limit": limit, "sort": "last_updated", "descending": "true"}
+        if goal_id:
+            params["goal_id"] = goal_id
+        if stage:
+            params["stage"] = stage
+        return self._call("GET", "/v1/tasks", params=params)
+
     def held_by(self, owner: str) -> builtins.list[dict]:
         """Every task the supervisor found this owner to have (operator, supervisor, workflow, scheduler,
         planner or outside), longest in their situation first."""
