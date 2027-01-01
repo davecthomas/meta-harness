@@ -6659,7 +6659,8 @@ same search ("find goals about exports"), since the route's spoken entry takes `
   keeps only how a commit's checks stand now, so of two steps on one commit the newest draws it (`path.ts`
   `pictured`). An open wait draws the commit it waits on, read every few seconds. An ended step's commit is read again
   when the task records a step, and every few seconds while one of its checks still runs. A commit that can't be read
-  leaves the step's plain card. "Checks started again" and a stop that ends the review loop are plain cards too.
+  leaves the step's plain card. A step where a stopped check ended the review loop keeps its commit and draws what
+  stopped. "Checks started again" names no commit and stays a plain card.
 - **Planning task:** its steps show what the run did: reading the repository, each task it drafted, the summary and
   gaps. Then come the planner's sizing, writing pass and saved plan, whose events name the planning task. Its board
   has a card for each drafted task, with its size and its words after the writing pass (`tasks/PlanningBoard.tsx`).

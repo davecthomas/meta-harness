@@ -126,7 +126,7 @@ function StepChecks({ step, checks, now, held, stacked, opened, onOpen, onShowRo
   return (
     <CheckDiagram
       checks={checks}
-      past={!!step.end}
+      past={!waitsForChecks(step)}
       held={held}
       now={now}
       stacked={stacked}
@@ -145,21 +145,24 @@ function ReadStepChecks({ taskId, sha, ...drawn }: Omit<Drawing, "now"> & { task
   return checks && <StepChecks {...drawn} checks={checks} now={now} />;
 }
 
-// A checks step with its commit's workflows drawn inside it. The card stays the checks step: its mark, its edge, its
-// words and its time. While the step waits, the edge follows the checks, blue until they end, and a line sums them up.
-// The box holds links and buttons, so it is no control itself: its title opens the Checks tab.
+// A step with its commit's workflows drawn inside it. The card stays the step it was: its mark, its edge, its words
+// and its time, and the dashed box of a task a stopped check left waiting for its operator. While the step waits for
+// the checks, the edge follows them, blue until they end, and a line sums them up. The box holds links and buttons, so
+// it is no control itself: its title does what the plain card does, which for a checks step is to open the Checks tab.
 function ChecksStep({ step, picked, onPick, checks, ...drawing }: Drawing & { step: Step; picked: boolean; onPick: () => void; checks: PullChecks }) {
   const { now } = drawing;
   const kind = boxKind(step);
   const Icon = boxIcon(step);
   const going = checks.state === "pending" || checks.state === "none" || stillGoing(checks);
   const waiting: BoxColor = !going && checks.state === "failed" ? "red" : !going && checks.state === "passed" ? "teal" : !going && checks.state === "stopped" ? "neutral" : "blue";
-  const edge = step.end ? EDGES[step.tone] : waiting;
+  const waits = waitsForChecks(step);
+  const edge = waits ? waiting : EDGES[step.tone];
   return (
     <DiagramCard
       edge={edge}
+      dashed={step.kind === "parked"}
       pressed={picked}
-      tone={step.end ? step.tone : undefined}
+      tone={waits ? undefined : step.tone}
       icon={<Icon size={15} color={KIND_COLORS[kind]} style={{ flexShrink: 0, marginTop: 2 }} data-testid="step-icon" data-kind={kind} />}
       title={(
         <Hover step={step}>
@@ -168,7 +171,7 @@ function ChecksStep({ step, picked, onPick, checks, ...drawing }: Drawing & { st
       )}
       testId={`step-${step.key}`}
     >
-      {step.end ? <Words step={step} now={now} /> : (
+      {!waits ? <Words step={step} now={now} /> : (
         <>
           <Text size="xs" ff="monospace" c={edge === "blue" ? "blue" : undefined} fw={edge === "blue" ? 600 : undefined}>{`${duration(took(step, now))} so far`}</Text>
           <Text size="xs" c="dimmed" data-testid="step-checks">{checksLine(checks, now)}</Text>
@@ -364,11 +367,14 @@ export function TaskPath(props: { taskId: string; waits?: { title: string; detai
     if (sha) return <ReadStepChecks {...drawing} taskId={props.taskId} sha={sha} step={s} />;
     return waitsForChecks(s) && shownChecks && <StepChecks {...drawing} step={s} checks={shownChecks} />;
   };
-  // A stage that holds pictures is as wide as the widest of them. The others stay one card wide.
-  const colWidths = COLUMNS.map((_, column) => Math.max(WIDE, ...path.flatMap((s) => {
-    const picture = s.column === column && pictures.get(s.key);
-    return picture ? [pictureWidth(picture, s.end ? drawing.opened(s) : undefined)] : [];
-  })));
+  // How wide a step's card is on a wide screen: one stage, or as wide as the picture it draws. A card keeps its own
+  // width in a stage that another step's picture widened, so a plain card is not stretched across the jobs of a neighbor.
+  const widthOf = (s: Step): number => {
+    const picture = pictures.get(s.key);
+    return picture ? Math.max(WIDE, pictureWidth(picture, waitsForChecks(s) ? undefined : drawing.opened(s))) : WIDE;
+  };
+  // A stage is as wide as the widest card in it.
+  const colWidths = COLUMNS.map((_, column) => Math.max(WIDE, ...path.filter((s) => s.column === column).map(widthOf)));
   const center = centers(colWidths);
   const width = colWidths.reduce((sum, w) => sum + w, 0) + GAP * (colWidths.length - 1);
   return (
@@ -434,7 +440,7 @@ export function TaskPath(props: { taskId: string; waits?: { title: string; detai
                   <div style={{ display: "grid", gridTemplateColumns: colWidths.map((w) => `${w}px`).join(" "), columnGap: GAP, position: "relative", alignItems: "start" }}>
                     {COLUMNS.map((_, column) => (
                       <Stack key={column} gap={6}>
-                        {row.steps.filter((s) => s.column === column).map(card)}
+                        {row.steps.filter((s) => s.column === column).map((s) => <div key={s.key} style={{ width: widthOf(s) }}>{card(s)}</div>)}
                       </Stack>
                     ))}
                   </div>

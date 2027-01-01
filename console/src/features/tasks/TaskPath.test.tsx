@@ -413,6 +413,46 @@ test("while an outside system holds the task, an ended step's failed check raise
   expect(within(failed).getByTestId("flow-browser").textContent).toContain("Did not pass");
 });
 
+test("in a stage a picture widened, each card keeps its own width: a plain card one stage, a checks step its picture", async () => {
+  serve({ c1: FAILED, c2: commit("c2"), m1: MERGE });
+  show({ events: FINISHED() });
+  await waitFor(() => expect(screen.getAllByTestId("check-flows")).toHaveLength(3));
+  // The failed step's open workflow makes the stage two jobs wide. Its neighbors are not stretched across it.
+  expect(stages()[2]).toBe(TWO);
+  const width = (title: string) => cardOf(title).parentElement!.style.width;
+  expect(width("Checks failed")).toBe(`${TWO}px`);
+  expect(width("Pull request #9 opened")).toBe(`${CARD}px`);
+  expect(width("Checks passed")).toBe(`${ONE}px`);
+});
+
+test("a task a stopped check left waiting draws the stopped commit's workflows in its dashed card, and its title still opens the step below the path", async () => {
+  const STOPPED = { ...commit("c1", { browser: { ended: "stopped", said: "Stopped at its 10-minute time limit." } }), state: "stopped" as const, passed: 2, stopped: ["browser"] };
+  serve({ c1: STOPPED });
+  const onOpenTab = vi.fn();
+  show({
+    onOpenTab,
+    events: [
+      ev("task_created", 0, { status: "queued" }),
+      ev("pull_request_opened", 1, { pr_url: "https://github.com/o/r/pull/9", files: ["a"] }),
+      ev("pull_request_checks", 12, { state: "stopped", failed: [], head_sha: "c1", stopped: [{ name: "browser" }] }),
+      ev("task_status_changed", 12, { from: "running", to: "review_unresolved", reason: "browser stopped twice at its 10-minute time limit", summary: "A check stopped at its time limit" }),
+    ],
+  });
+  await screen.findByTestId("check-flows");
+  const card = cardOf("A check stopped at its time limit");
+  // The task waits here for its operator, so the box stays dashed, and its checks are over.
+  expect(card.style.borderTopStyle).toBe("dashed");
+  expect(within(card).getByTestId("checks-together").textContent).toBe("These ran at the same time. None waited on another.");
+  expect(within(card).queryByTestId("step-checks")).toBeNull();
+  // The workflow with the stopped job is open, so its stage is as wide as its two jobs.
+  expect(within(card).getByTestId("flow-browser").textContent).toContain("Stopped at its 10-minute time limit.");
+  expect(stages()[2]).toBe(TWO);
+  // The plain card of this step opens below the path, and so does its title here.
+  fireEvent.click(within(card).getByRole("button", { name: "A check stopped at its time limit" }));
+  expect(onOpenTab).not.toHaveBeenCalled();
+  expect(screen.getByTestId("picked").textContent).toContain("A check stopped at its time limit");
+});
+
 test("the open checks step draws each workflow inside its card, and that stage is wider than the others", () => {
   const checks: PullChecks = {
     repo: "o/r", number: 12, sha: "abc", of: "pull_request", state: "pending", passed: 1, failed: [], total: 2, usual_seconds: 10,

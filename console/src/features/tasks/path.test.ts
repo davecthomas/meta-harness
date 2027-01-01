@@ -776,8 +776,9 @@ test("of two steps on one commit only the newest draws it, and the step that wai
   expect(drawn(twice)).toEqual([["Checks passed", "c1"]]);
   // The checks of c1 run again, so the open step reads c1 as it stands now.
   expect(drawn(steps([CHECKED("c0", "failed", ["lint"]), CHECKED("c1", "failed", ["tests"])]), "c1")).toEqual([["Checks failed", "c0"]]);
-  // A stop that ended the task is the newest word on its commit, so the earlier step on it stays plain.
-  expect(drawn(steps([...START(), CHECKED("c5", "failed", ["tests"]), ...STOPPED_END()]))).toEqual([]);
+  // A stopped check that ended the review loop keeps its commit: the step the task waits at draws what stopped, and
+  // the earlier step on that commit stays plain.
+  expect(drawn(steps([...START(), CHECKED("c5", "failed", ["tests"]), ...STOPPED_END()]))).toEqual([["A check stopped at its time limit", "c5"]]);
 });
 
 test("a step that says checks were started again draws no commit, and nor does the wait that follows it", () => {

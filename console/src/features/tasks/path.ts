@@ -837,18 +837,19 @@ export function rows(path: Step[]): Row[] {
 // Whether a step is a round of the code host's checks, on a pull request's commit or its merge commit.
 export const isChecks = (step: Pick<Step, "kind">): boolean => step.kind === "checks" || step.kind === "merge_checks";
 
-// The commit whose workflows each ended checks step draws, by the step's key. Only an ended round names its commit: the
-// open wait has none, and nor does a step that says checks were started again. The code host keeps only how a commit's
-// checks stand now, never how they stood when a step ended. So of two steps that name one commit only the newest draws
-// it: on the earlier one, the picture would show what happened after that step. waitingOn: the commit the open wait for
-// checks reads, whose picture is that step's.
+// The commit whose workflows each step draws, by the step's key. Only a round of checks that ended names its commit:
+// the open wait has none, and nor does a step that says checks were started again. A round keeps its commit when a
+// stopped check ends the review loop on it and the step becomes the task's wait for its operator, so that step draws
+// what stopped. The code host keeps only how a commit's checks stand now, never how they stood when a step ended. So of
+// two steps that name one commit only the newest draws it: on the earlier one, the picture would show what happened
+// after that step. waitingOn: the commit the open wait for checks reads, whose picture is that step's.
 export function pictured(path: readonly Step[], waitingOn?: string): Map<string, string> {
   const out = new Map<string, string>();
   const taken = new Set([waitingOn]);
   for (const step of [...path].reverse()) {
     if (!step.sha || taken.has(step.sha)) continue;
     taken.add(step.sha);
-    if (isChecks(step)) out.set(step.key, step.sha);
+    out.set(step.key, step.sha);
   }
   return out;
 }

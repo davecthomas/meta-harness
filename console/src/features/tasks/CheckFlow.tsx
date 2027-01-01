@@ -84,7 +84,7 @@ function closed(flow: PullFlow, byName: Map<string, PullCheck>, opened: Readonly
 
 // How wide the stage must be to hold this commit's jobs side by side: at least one job. While the step still waits,
 // workflows close by themselves as they pass, and the stages must not move under someone watching. So the width is then
-// the deepest workflow, open or closed. opened: the step has ended, and these are the workflows a person opened. Nothing
+// the deepest workflow, open or closed. opened: the checks are over, and these are the workflows a person opened. Nothing
 // closes by itself there, so the width is the deepest workflow drawn open, and a finished task keeps its stages narrow.
 export function pictureWidth(checks: PullChecks, opened?: ReadonlySet<string>): number {
   const byName = new Map(checks.checks.map((check) => [check.name, check]));
@@ -214,7 +214,7 @@ function OneFlow({ flow, byName, held, onBase, now, stacked, opened, onOpen, onR
 // all passed starts closed. A check that is no job of these is "Other checks", with no lines between them.
 // stacked: the job columns run down the page. onRow: a job with no log, which the timeline uses to open the
 // Checks tab at that row. now: the clock the page counts a running job by, the same one the table uses.
-// past: the step whose checks these are has ended. opened, onOpen: the passed workflows a person opened, by their
+// past: the step no longer waits for these checks. opened, onOpen: the passed workflows a person opened, by their
 // paths, for a caller that sizes the picture by them. Without them the diagram keeps its own.
 export function CheckDiagram({ checks, held, now, past = false, stacked = false, opened, onOpen, onRow }: { checks: PullChecks; held: boolean; now: number; past?: boolean; stacked?: boolean; opened?: ReadonlySet<string>; onOpen?: (path: string) => void; onRow?: (name: string) => void }) {
   const [own, setOwn] = useState<ReadonlySet<string>>(new Set());
