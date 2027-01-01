@@ -8,7 +8,13 @@ The console reads `GET /v1/needs` every minute while it is open. Each read build
 
 Before 31 Dec 2026 the list had no timer. A `needs` or `config` event made the console read it again. `tests/planner/test_needs.py` failed if the read had a pace. Pull request 2218 deleted that rule and pointed the list at `HEALTH_PACE`, the Health page's 60 second timer. The comment on the new test says a stalled health pass sends no event.
 
-That belongs under the screen. A process that has stopped working is a heartbeat's job. The screen waits for an event.
+A stalled health pass means the health pass has not finished for 2 minutes. On the next read, the list says Muxxy missed its last check. That line comes from the clock. The pass that would send an event is the one that stopped.
+
+A read or an action already recomputes that decision from the clock, and refuses new work while the pass is late. The minute timer only makes the warning show with no click. The saved list also expires every 60 seconds, so each of those reads builds the whole list again.
+
+The other timers are smaller. The Health page, its events section, and a goal with a health problem poll only while that page is open.
+
+A process that has stopped working is a heartbeat's job. The screen waits for an event.
 
 A process that exits is already restarted. The service units set `Restart=always`. What is missing is a process that stays up and stops making progress. Once a minute the planner writes three ages to Cloud Monitoring (`src/meta_harness/health/telemetry.py`). They say how long since the health pass finished, how long since it read events, and whether event delivery worked. `deploy/terraform/platform/health.tf` alerts on those ages. Nothing restarts the unit. The report covers the planner only.
 
