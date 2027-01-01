@@ -193,6 +193,10 @@ def test_steps_that_cannot_be_written_say_why_and_what_to_do(world, monkeypatch)
     assert refused.status_code == 200
     assert (refused.json()["steps"], refused.json()["stale"]) == ([], False)
     assert refused.json()["why"] == "they couldn't be written just now. Open this again in a minute"
+    # The writing's event, which names no steps, told the goal's page to read that.
+    [told] = [event for event in events.stored.values() if event["event_type"] == "next_steps_written"]
+    assert told["tags"] == {"goal_id": goal["id"]}
+    assert (told["payload"]["steps"], told["payload"]["model"], told["payload"]["usd_cost"]) == (0, "", "0")
     # A read again at once is told the same, and starts no second write.
     writer.fails = False
     again = client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)

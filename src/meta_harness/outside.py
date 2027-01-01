@@ -456,7 +456,8 @@ class State:
     work goes on and only what is stuck waits. partial: that trouble is a partial outage, or what an outage eased to,
     so what failed there may be the system's own failure (Health.fails). since: when it went down, or when its trouble
     began. unsettled: it was down, nothing has tried it for a whole window and nothing has worked since, so one piece
-    of work may try it. recovered_at: when it last came back, from an outage or from trouble."""
+    of work may try it. recovered_at: when it last came back, from an outage or from trouble. quiet_at: for a system that
+    is down by what was observed, when it becomes unsettled if nothing tries it before."""
 
     system: str
     down: bool = False
@@ -466,6 +467,7 @@ class State:
     source: str = OBSERVED
     unsettled: bool = False
     recovered_at: float | None = None
+    quiet_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -583,7 +585,9 @@ def fold(seen: list[Seen], now: float, give_ups: int | None = None, window: floa
             )
             continue
         # A status page's word is read live (health): what is kept of it here is only since when.
-        quiet = source.get(system) == OBSERVED and now - last_fail.get(system, began) > window
+        observed_down = source.get(system) == OBSERVED
+        quiet_at = last_fail.get(system, began) + window
+        quiet = observed_down and now > quiet_at
         health[system] = State(
             system,
             down=not quiet,
@@ -592,6 +596,7 @@ def fold(seen: list[Seen], now: float, give_ups: int | None = None, window: floa
             source=source.get(system, OBSERVED),
             unsettled=quiet,
             recovered_at=recovered.get(system),
+            quiet_at=quiet_at if observed_down and not quiet else None,
         )
     return health
 
@@ -757,6 +762,16 @@ def _shared(now: float) -> list[Seen]:
         _shared_unread = False
     _remote = (now, found)
     return found
+
+
+def read_again() -> None:
+    """Has the next reading ask the other services' observations and GitHub's status page anew. For a pass that a system's
+    change woke: what it kept for a while is from before the change, and no later event would wake it."""
+    global _remote
+    from meta_harness import github_status
+
+    _remote = None
+    github_status.forget()
 
 
 def unread() -> bool:

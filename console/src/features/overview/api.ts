@@ -22,8 +22,6 @@ interface ActiveAccounts {
   totals: WorkCounts;
 }
 
-const ROLLING = { ms: 60_000, why: "Records age out of the last 24 hours without an event." };
-
 // GET /v1/overview/spend-today: what every task spent today (UTC), and the five tasks that cost the most. The
 // report's facts carry the same figure, from the same function (overview.py `tasks_spent_today`).
 export interface SpendToday {
@@ -85,13 +83,18 @@ export const overviewApi = {
       { method: "POST", body: JSON.stringify({ keys }) },
       { shows: shows(NEEDS, (_marked: { read: number }, now: NeedsServed | null) => (now ? without(now, keys) : null)) },
     ),
+  // The newest entries of the last 24 hours. Activity.tsx drops each one as it turns a day old.
   overviewActivity: () =>
     read<Feed>("/v1/overview/activity?limit=10", {
-      on: ["goal", "task", "issue", "plan", "needs"], every: ROLLING,
+      on: ["goal", "task", "issue", "plan", "needs"],
     }, (answer: Feed) => ({ items: listed<Entry>(answer, "items") })),
   activeAccounts: () =>
     read<ActiveAccounts>("/v1/sysadmin/users/activity?window=24h", {
-      on: ["user_activity"], every: ROLLING,
+      on: ["user_activity"],
+      every: {
+        ms: 60_000,
+        why: "only the planner can count again as work turns a day old, and no event says what a model call outside a run cost",
+      },
     }, (answer: ActiveAccounts) => {
       // A planner from before this deploy can return the whole chart. It has no rolling counts.
       if (!answer?.totals || !Array.isArray(answer.users)) throw new Error("Muxxy is being updated.");

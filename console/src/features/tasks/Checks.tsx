@@ -61,11 +61,11 @@ export interface ChecksRead {
 
 // The checks on the commit a task waits on, read again every few seconds while any is going. active false:
 // nothing is read (the task has no pull request, or nobody is looking). again: read once more when it changes,
-// such as when the task records a step.
-export function useChecks(taskId: string, active: boolean, again?: unknown, sha?: string | null): ChecksRead {
-  // Read often while a check runs, and seldom once all have ended: the read's description holds both paces.
+// such as when the task records a step. past: the task has ended, and waits on no checks.
+export function useChecks(taskId: string, active: boolean, again?: unknown, sha?: string | null, past = false): ChecksRead {
+  // Read often while a check runs, and seldom or not at all once all have ended: the read's description holds each pace.
   const [going, setGoing] = useState(true);
-  const described = api.pullChecks(taskId, going, sha);
+  const described = api.pullChecks(taskId, going, sha, past);
   const { data: checks, error, more } = useData(active ? described : null);
   const runs = !checks || checks.state === "pending" || checks.state === "none";
   useEffect(() => setGoing(runs), [runs]);

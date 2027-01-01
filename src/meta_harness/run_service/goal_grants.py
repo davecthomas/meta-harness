@@ -9,8 +9,9 @@ A grant counts only while its task is running and for a day at most: a row left 
 never holds a goal's budget for long.
 """
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from decimal import Decimal
 
 import psycopg
@@ -54,7 +55,22 @@ def reserve(conn: psycopg.Connection, task_id: str, goal_id: str, usd: Decimal) 
     )
 
 
-def release(task_id: str) -> None:
-    """The task's run was recorded: what it spent is counted as spent now, so its grant no longer is."""
+def release(task_id: str) -> str | None:
+    """The task's run was recorded: what it spent is counted as spent now, so its grant no longer is. Returns the goal
+    that has the grant back, None when the run had none."""
     with db.session(autocommit=True) as conn:
-        conn.execute("DELETE FROM run_service.goal_grant WHERE task_id = %s", (task_id,))
+        row = conn.execute(
+            "DELETE FROM run_service.goal_grant WHERE task_id = %s RETURNING goal_id", (task_id,)
+        ).fetchone()
+    return row[0] if row else None
+
+
+def next_end(goal_ids: Collection[str]) -> datetime | None:
+    """When the next of these goals' grants stops counting with no run recorded for it. None while none counts."""
+    with db.session(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT min(granted_at) + make_interval(hours => %(hours)s) FROM run_service.goal_grant "
+            "WHERE goal_id = ANY(%(goals)s) AND granted_at > now() - make_interval(hours => %(hours)s)",
+            {"goals": list(goal_ids), "hours": GRANT_HOURS},
+        ).fetchone()
+    return row[0] if row else None

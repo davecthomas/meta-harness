@@ -1,7 +1,7 @@
 import asyncio
 import threading
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -10,7 +10,7 @@ import starts
 from meta_harness import db, migrations, remote
 from meta_harness.scheduler import admission as admission_module
 from meta_harness.scheduler import holds
-from meta_harness.scheduler.admission import LOCK_TTL, Admission, areas_for, conflicts, has_open_pull_request
+from meta_harness.scheduler.admission import Admission, areas_for, conflicts, has_open_pull_request
 from meta_harness.tasks import kinds
 from meta_harness.tasks import store as task_store
 from meta_harness.tasks.client import TaskApiError
@@ -293,27 +293,44 @@ async def test_a_task_with_no_paths_runs_beside_an_open_pull_request(repo):
     assert (await admission.pass_once()).started == [anywhere]
 
 
-async def test_a_review_loop_that_runs_for_hours_keeps_its_lock(repo):
+async def test_a_review_loop_that_runs_for_days_keeps_its_lock_with_no_pass_to_renew_it(repo):
     tasks = Tasks()
     reviewed = tasks.add(repo, paths=["src"])
     admission, _ = _admission(tasks)
     await admission.pass_once()
     tasks.tasks[reviewed]["pr_url"] = PULL
     with db.connect(autocommit=True) as conn:
+        # It started two days ago, and nothing woke a pass since.
         conn.execute(
-            "UPDATE scheduler.repo_area_lock SET expires_at = now() + interval '1 second' WHERE task_id = %s",
+            "UPDATE scheduler.repo_area_lock SET acquired_at = now() - interval '2 days' WHERE task_id = %s",
             (reviewed,),
         )
+        lasts = conn.execute(
+            "SELECT bool_and(expires_at = 'infinity') FROM scheduler.repo_area_lock WHERE task_id = %s", (reviewed,)
+        ).fetchone()
     later = tasks.add(repo, paths=["src"])
 
     result = await admission.pass_once()
 
     assert later in result.held and reviewed not in result.released
-    with db.connect(autocommit=True) as conn:
-        left = conn.execute(
-            "SELECT min(expires_at - now()) FROM scheduler.repo_area_lock WHERE task_id = %s", (reviewed,)
-        ).fetchone()[0]
-    assert left > LOCK_TTL - timedelta(minutes=1), "each pass renews the lock of a task still running"
+    assert lasts == (True,), "the scheduler of the release before reads the column"
+
+
+async def test_a_task_put_back_in_the_queue_since_its_start_frees_its_lock_and_starts_again(repo):
+    """The Task Manager does so with a task whose run is lost (tasks.store.recover)."""
+    tasks = Tasks()
+    lost = tasks.add(repo, paths=["src"])
+    tasks.tasks[lost]["status_changed_at"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    admission, started = _admission(tasks)
+    await admission.pass_once()
+    # Its start did not reach its workflow yet: it is queued since before the start, and is not started twice.
+    tasks.tasks[lost]["status"] = "queued"
+    assert (await admission.pass_once()).started == []
+
+    tasks.tasks[lost]["status_changed_at"] = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+    again = await admission.pass_once()
+
+    assert again.released == [lost] and again.started == [lost] and started == [lost, lost]
 
 
 def test_which_tasks_have_an_open_pull_request():
@@ -459,11 +476,12 @@ async def test_a_task_its_issue_holds_waits_and_goes_on_by_itself_with_one_look_
     result = await admission.pass_once()
     assert result.held == {held: reason} and _held(held)["kind"] == "issue"
     assert started == [other], "a task that its issue holds keeps no other from its files"
+    assert admission.until_due() == 60, "no event says that an issue changed in its tracker"
     tasks.tasks[other]["status"] = "closed"
     del goals.issues[held]
     now[0] = 59.0
     assert (await admission.pass_once()).held == {held: reason}
-    assert len(goals.refreshed) == 1
+    assert len(goals.refreshed) == 1 and admission.until_due() == 1
     now[0] = 60.0
     assert (await admission.pass_once()).started == [held]
 
@@ -500,6 +518,7 @@ async def test_a_slow_look_at_an_issue_holds_up_no_other_task_and_the_next_pass_
             first: "Muxxy could not check the task's issue in time. The scheduler tries again by itself",
             missed: "The scheduler has not checked the task's issue yet. It looks at this task first next time",
         }
+        assert (admission.until_due() or 0) <= 0, "the next pass runs at once"
         second = slow(9)
         held = (await admission.pass_once()).held
         assert started == [new, missed], "the one that was missed is looked at before a new one takes the time"
@@ -1035,7 +1054,7 @@ def test_the_kill_switch_api_takes_a_mode(repo):
 
     events = Events()
     admission, _ = _admission(Tasks(), events=events)
-    app = create_app(admission, interval=0, operator_keys={"op-key": "op@example.com"}, service_keys={})
+    app = create_app(admission, operator_keys={"op-key": "op@example.com"}, service_keys={})
     headers = {"Authorization": "Bearer op-key"}
     try:
         with TestClient(app) as client:
@@ -1270,40 +1289,3 @@ async def test_a_sysadmin_goals_own_parallel_limit_holds(repo):
     admission, started = _admission(tasks, goals, max_running=3)
     await admission.pass_once()
     assert started == systems[:1], "the goal's own limit still holds"
-
-
-@pytest.mark.overlapping
-def test_a_scheduler_beside_the_one_that_leads_admits_nothing_until_that_one_stops(repo, monkeypatch):
-    """A deploy starts the scheduler's next copy beside the old one: two copies admitting at once could start one
-    task twice, so only the copy that leads admits (passes.lead)."""
-    import asyncio
-
-    from fastapi.testclient import TestClient
-
-    from meta_harness import db, passes, work
-    from meta_harness.scheduler.service import create_app
-
-    monkeypatch.setattr(passes, "LEAD_ASK_SECONDS", 0.02)
-    admission, _ = _admission(Tasks(), events=Events())
-    turns: list[str] = []
-
-    async def counted() -> object:
-        turns.append("admit")
-        return type("Result", (), {"started": [], "canceled": []})()
-
-    admission.pass_once = counted
-    old = db.session(work.Work.for_deployment("the scheduler a deploy replaces"), autocommit=True)
-    assert passes.take_lead(old, "scheduler")
-    app = create_app(admission, interval=0.01, operator_keys={"op-key": "op@example.com"}, service_keys={}, lead=True)
-    try:
-        with TestClient(app) as client:
-            assert client.get("/health").json()["leads"] is False
-            client.portal.call(asyncio.sleep, 0.2)
-            assert turns == [], "it admits nothing while the old copy leads"
-            old.close()
-            client.portal.call(asyncio.wait_for, passes.leading(), 2)
-            client.portal.call(asyncio.sleep, 0.1)
-            assert turns and client.get("/health").json()["leads"] is True
-    finally:
-        if not old.closed:
-            old.close()

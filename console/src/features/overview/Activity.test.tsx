@@ -5,11 +5,14 @@ import { afterEach, expect, test, vi } from "vitest";
 import { accessOf, AccessProvider } from "../../access";
 import { changed, forget, streamIs } from "../../data";
 import { theme } from "../../theme";
+import { fakeTime, pass } from "../../testClock";
 import { Activity } from "./Activity";
 import { ActiveUsers } from "./ActiveUsers";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-const at = "2026-12-12T15:20:00Z";
+// Ten minutes ago: the page shows the last 24 hours.
+const MINUTE = 60_000;
+const at = new Date(Date.now() - 10 * MINUTE).toISOString();
 const pr = { kind: "pr", id: "https://github.com/o/r/pull/7", label: "o/r#7" };
 const goal = { kind: "goal", id: "g-2", label: "Export" };
 const task = { kind: "task", id: "t-1", label: "Add CSV" };
@@ -20,7 +23,7 @@ const feed = { items: [entry], more: false };
 const totals = { open_goals: 3, open_prs: 2, created_prs: 1 };
 const accounts = { count: 1, since: at, users: [{ user: "pat@example.com", last_at: at, ...totals }], totals };
 
-afterEach(() => { forget(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { forget(); vi.unstubAllGlobals(); });
 
 function draw(page: React.ReactNode) {
   return render(<MantineProvider theme={theme}><MemoryRouter>{page}</MemoryRouter></MantineProvider>);
@@ -124,19 +127,31 @@ test("a planner from before recovery cannot turn missing records into zero", asy
   expect(await screen.findByText("Count unavailable")).toBeTruthy();
 });
 
-test("the shared clock drops quiet accounts and activity without another event", async () => {
-  vi.useFakeTimers();
-  let expired = false;
-  vi.stubGlobal("fetch", async (url: string) => {
-    if (url === "/v1/sysadmin/users/activity?window=24h") return json(expired ? { ...accounts, count: 0, users: [] } : accounts);
-    return json(expired ? { items: [], more: false } : feed);
-  });
-  draw(<><ActiveUsers /><Activity /></>);
-  await act(() => vi.advanceTimersByTimeAsync(10));
+test("activity leaves the list as it turns a day old, with no read and no event", async () => {
+  fakeTime(at);
+  const older = { ...entry, id: "e0", at: new Date(Date.parse(at) - 30 * MINUTE).toISOString(), line: [task, " started."] };
+  const fetch = vi.fn(async () => json({ items: [entry, older] }));
+  vi.stubGlobal("fetch", fetch);
+  draw(<Activity />);
+  expect(await screen.findAllByRole("listitem")).toHaveLength(2);
+
+  await pass((24 * 60 - 20) * MINUTE);
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
   expect(screen.getByText(pr.label)).toBeTruthy();
-  expect(screen.getByText("Active users · 1")).toBeTruthy();
-  expired = true;
-  await act(() => vi.advanceTimersByTimeAsync(60_000));
-  expect(screen.getByText("Active users · 0")).toBeTruthy();
+
+  await pass(25 * MINUTE);
+  expect(screen.queryByRole("listitem")).toBeNull();
   expect(screen.getByText("No activity in the last 24 hours.")).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test("a quiet account leaves Active users without an event, since only the planner counts the last 24 hours", async () => {
+  fakeTime();
+  let expired = false;
+  vi.stubGlobal("fetch", async () => json(expired ? { ...accounts, count: 0, users: [] } : accounts));
+  draw(<ActiveUsers />);
+  await screen.findByText("Active users · 1");
+  expired = true;
+  await pass(MINUTE);
+  expect(screen.getByText("Active users · 0")).toBeTruthy();
 });

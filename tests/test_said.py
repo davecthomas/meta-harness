@@ -105,7 +105,7 @@ def _service_apps(tmp_path: Path) -> dict:
         "edge": edge(dist=tmp_path, operators=set(), service_key="svc-key"),
         "tasks": tasks(None, caller_keys=keys, service_keys={}),
         "planner": planner(None, None, None, operator_keys=keys, service_keys={}, sweep_seconds=0),
-        "scheduler": scheduler(None, interval=0, operator_keys=keys, service_keys={}),
+        "scheduler": scheduler(None, operator_keys=keys, service_keys={}),
         "events": events(database_url="postgresql://unused/unused", service_keys={"svc-key": "planner"}),
     }
 

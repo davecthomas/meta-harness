@@ -526,7 +526,7 @@ test("an account change drops what the last person saw and typed, and the answer
   let identity = "one@example.com";
   const search = held(), send = held(), next = held();
   const asked: string[] = [];
-  const activity = (text: string) => ({ items: [{ id: "e1", at: "2026-01-01T00:00:00Z", line: [text], context: [] }], more: false });
+  const activity = (text: string) => ({ items: [{ id: "e1", at: new Date().toISOString(), line: [text], context: [] }], more: false });
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
     if (url === "/v1/me") return respond({ identity });

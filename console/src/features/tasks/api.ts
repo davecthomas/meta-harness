@@ -383,13 +383,16 @@ export const tasksApi = {
   pullDiff: (taskId: string) => read<PullDiff>(`/v1/pulls/${taskId}/diff`, { on: ["task"], task: taskId }),
   // going: whether a check still runs, which sets how often the checks are read again.
   // sha: an earlier commit of the pull request, or its merge commit; none reads the newest.
-  // past: the task no longer waits on that commit. Once its checks have all ended it has no pace, since only a step
-  // the task records changes them. A replaced commit's runs can still be going: until they end, the pace stays.
+  // past: the task no longer waits on that commit, or has ended. Once its checks have all ended it has no pace, since
+  // only a step the task records changes them. A replaced commit's runs can still be going: until they end, the pace
+  // stays.
   pullChecks: (taskId: string, going = true, sha?: string | null, past = false) =>
     read<PullChecks>(`/v1/pulls/${taskId}/checks${sha ? query({ sha }) : ""}`, {
       on: ["task"],
       task: taskId,
-      every: past && !going ? undefined : { ms: going ? CHECKS_GOING_MS : CHECKS_ENDED_MS, why: "the checks run on GitHub, and this read is how the page follows them" },
+      every: going
+        ? { ms: CHECKS_GOING_MS, why: "the checks run on GitHub, and this read is how the page follows them" }
+        : past ? undefined : { ms: CHECKS_ENDED_MS, why: "no event says that a person pushed a commit, or ran a check again on GitHub" },
     }),
   commentOnLines: (taskId: string, body: { path: string; line: number; start_line: number | null; body: string }) =>
     send<{ url: string }>(`/v1/pulls/${taskId}/comments`, { method: "POST", body: JSON.stringify(body) }, { changes: [{ kinds: ["task"], task: taskId }] }),

@@ -6054,5 +6054,75 @@
       "connection"
     ],
     "additionalProperties": true
+  },
+  "sandbox_slot_asked v1": {
+    "type": "object",
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "waits": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "run_id",
+      "waits"
+    ],
+    "additionalProperties": true
+  },
+  "sandbox_slot_freed v1": {
+    "type": "object",
+    "properties": {
+      "server": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "server"
+    ],
+    "additionalProperties": true
+  },
+  "sandboxes_changed v1": {
+    "type": "object",
+    "properties": {
+      "alive": {
+        "type": "integer"
+      },
+      "waiting": {
+        "type": "integer"
+      },
+      "in_flight": {
+        "type": "integer"
+      },
+      "slots": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "alive",
+      "waiting",
+      "in_flight",
+      "slots"
+    ],
+    "additionalProperties": true
+  },
+  "goal_grant_returned v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id"
+    ],
+    "additionalProperties": true
   }
 }

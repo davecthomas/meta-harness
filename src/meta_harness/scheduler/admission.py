@@ -1,13 +1,18 @@
 """Admission: which queued tasks start now, and which waiting runs get a sandbox slot.
 
-Every MH_ADMISSION_SECONDS the meta-harness scheduler runs one admission pass:
+The meta-harness scheduler runs one admission pass when an event says that
+something a pass reads changed, and when a time in the records comes
+(`until_due`). service.py names the events. A pass decides from the records,
+whatever woke it. What it could not finish, such as a start that failed, it
+leaves to a later pass (`passes.left_undone`). One pass:
 
 1. It releases the repo-area locks of tasks that are no longer queued or
-   running, and renews the rest by LOCK_TTL, so a review loop that runs for
-   hours keeps its lock. A lock row says its task is in flight: a task that
-   ends `ready` or `review_unresolved` gives its row back, and its open pull
-   request keeps its paths (step 3). It frees the sandbox slots whose sandbox
-   must be gone (slots.py).
+   running. A lock lasts as long as its task is in flight, however long its
+   review loop runs: a task that ends `ready` or `review_unresolved` gives its
+   row back, and its open pull request keeps its paths (step 3). So does a
+   task put back in the queue after its start, whose run is lost, so that it
+   starts again. It frees the sandbox slots whose sandbox must be gone
+   (slots.py).
 2. It gives the free sandbox slots, which only a pass gives: as many as the
    task policy's max_parallel leaves over the slots held now, each on the
    server with the most free places (servers.py). A slot is a sandbox, so a
@@ -57,6 +62,8 @@ with a kind a page can act on, and recorded as `task_held` when the reason
 is new or has changed. The Task API serves a queued task's hold as `held`.
 With its holds each pass records the minute's demand: the slots held, the
 runs and tasks that wait only for a slot, and the tasks in flight (slots.py).
+It tells `sandboxes_changed` when any of those, or who holds them, is not as
+the last pass told.
 
 Blocked tasks are not queued: the planner queues them once their
 dependencies close.
@@ -64,10 +71,11 @@ dependencies close.
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
@@ -80,6 +88,7 @@ from meta_harness.tasks import spend as spend_sum
 from meta_harness.events.client import stable_event_id
 from meta_harness import display
 from meta_harness.health import dispatch
+from meta_harness.run_service import goal_grants
 from meta_harness.run_service import start as run_start
 from meta_harness.run_service.sandbox import CONTROL
 from meta_harness.scheduler import drain, health_starts, holds, servers, slots
@@ -95,7 +104,6 @@ WHOLE_REPO = "*"
 MARK_SECONDS = 5.0
 # The lock row of a task that takes no area: it only counts the task as running.
 NO_AREA = ""
-LOCK_TTL = timedelta(hours=6)
 # How often a pass deletes old slots and demand.
 DAY_SECONDS = 86400.0
 # The statuses of a task that ended with its pull request open. A goal sweep watches that pull request and moves the
@@ -103,8 +111,8 @@ DAY_SECONDS = 86400.0
 AT_PULL_REQUEST = ("ready", "review_unresolved")
 # How often a pass has the issue of a task it holds for its issue read again: every read is one of its tracker.
 ASK_ISSUE_SECONDS = 60.0
-# How long all the looks at issues of one pass may take. A pass also stops tasks for the kill switch and renews locks, so
-# no slow tracker may keep it. The tasks it did not get to are looked at first by the next pass.
+# How long all the looks at issues of one pass may take. A pass also stops tasks for the kill switch and gives runs their
+# slots, so no slow tracker may keep it. The tasks it did not get to are looked at first by the next pass.
 LOOKS_SECONDS = 10.0
 # How a task sent back to the queue goes on at its open pull request: to merge it, or through its review loop.
 BACK_TO_PULL_REQUEST = pulls.BACK_TO_PULL_REQUEST
@@ -251,6 +259,50 @@ class Admission:
         # The queued tasks whose issue a pass had no time to look at, the longest waiting first.
         self._unreached: list[str] = []
         self.clock: Callable[[], float] = time.monotonic
+        # What the last pass found, for when the next is due (until_due): each task it held, the repairs whose start is
+        # not confirmed, when a system that is down reads as up if nothing tries it, and when the pass ended.
+        self._held: dict[str, Hold] = {}
+        self._pending: set[str] = set()
+        self._quiet_at: float | None = None
+        self._ended = -math.inf
+        # The task sandboxes as last told (sandboxes_changed). None before the first pass.
+        self._told: slots.InUse | None = None
+
+    def until_due(self) -> float | None:
+        """The seconds until a time in the records at which a pass has something to do and no event says so. None while
+        there is none. It is asked after each pass (service.py).
+
+        - A drain's end.
+        - The end of the slot kept for a first run that did not ask, and of the most time a sandbox may be alive.
+        - The end of a grant that no run was recorded for, while a task waits for what its goal has set aside.
+        - The next look at the issue of a task held for it, since a tracker sends Muxxy no event, and at a repair System
+          health does not let start yet.
+        - When a system that is down by what was observed reads as up, so that one piece of work tries it, while tasks
+          wait for it."""
+        waits_for_grant = {
+            hold.detail["goal_id"]
+            for hold in self._held.values()
+            if hold.kind == "goal_budget" and "granted_usd" in hold.detail
+        }
+        times = [drain.ends_at(), slots.next_due(self._pending)]
+        if waits_for_grant:
+            times.append(goal_grants.next_end(waits_for_grant))
+        now = datetime.now(UTC)
+        left = [(at - now).total_seconds() for at in times if at is not None]
+        left += [
+            self._issue_due(task_id) - self.clock() for task_id, hold in self._held.items() if hold.kind == "issue"
+        ]
+        if self._quiet_at is not None and any(hold.kind == "outside" for hold in self._held.values()):
+            left.append(self._quiet_at - time.time())
+        return min(left, default=None)
+
+    def _issue_due(self, task_id: str) -> float:
+        """When the task, held for its issue, is looked at again, on the pass's clock: at once for one the last pass did
+        not get to."""
+        if task_id in self._unreached:
+            return self.clock()
+        known = self._issue_holds.get(task_id)
+        return known[1] if known else self._ended + ASK_ISSUE_SECONDS
 
     async def pass_once(self) -> AdmissionResult:
         result = AdmissionResult()
@@ -260,8 +312,10 @@ class Admission:
         await self._hand_over_messages()
         live = await asyncio.to_thread(dispatch.live)
         found = await health_starts.reconcile(self.goals, _unlock) if live else {}
-        pending = set(found)
-        await self._release_and_renew(result, pending)
+        pending = self._pending = set(found)
+        if pending:
+            passes.left_undone()
+        await self._release(result, pending)
         # A slot that cannot be freed now is freed at a later pass.
         moved_on = [task_id for task_id, task in self._holding.items() if _waits_elsewhere(task)]
         await passes.part(
@@ -370,7 +424,9 @@ class Admission:
                 else:
                     await self.start(task["id"])
             except run_start.Unconfirmed:
+                passes.left_undone()
                 found[task["id"]] = Hold("start_failed", dispatch.PENDING)
+                self._pending.add(task["id"])
                 if goal_id := task.get("goal_id"):
                     per_goal[goal_id] = per_goal.get(goal_id, 0) + 1
                 return True  # The reservation still counts against this pass's remaining capacity.
@@ -384,6 +440,7 @@ class Admission:
                         lambda: asyncio.to_thread(self.goals.health_outcome, intent["claim"], False),
                     )
                     return False
+                passes.left_undone()
                 system = outside.classify(err) or (
                     outside.BY_ID["temporal"] if type(err).__module__.startswith("temporalio") else None
                 )
@@ -428,6 +485,7 @@ class Admission:
                 continue
             smoke = task.get("task_type") == "smoke"
             if not smoke and not await self._goal_read(task.get("goal_id"), goals):
+                passes.left_undone()
                 found[task["id"]] = Hold(
                     "goal_unread",
                     f"Muxxy could not read goal {task['goal_id']}, so it does not know whether this task may start. "
@@ -471,8 +529,12 @@ class Admission:
 
     async def _down(self) -> outside.System | None:
         """The first system a run needs that is down now; None when all are up or that cannot be read."""
+        self._quiet_at = None
         try:
-            return (await self.health()).first_down(outside.RUN_NEEDS)
+            health = await self.health()
+            down = health.first_down(outside.RUN_NEEDS)
+            self._quiet_at = health.of(down).quiet_at if down else None
+            return down
         except Exception as err:  # noqa: BLE001 - nothing waits on a guess
             log.warning(
                 "which outside systems are down could not be read, so all are taken as up: %s",
@@ -484,19 +546,33 @@ class Admission:
     async def _save_holds(self, found: dict[str, Hold], result: AdmissionResult, limit: int | None = None) -> None:
         """Saves why each task this pass did not start waits, and records task_held for each reason that is new
         or has changed. A task the pass started, or that is queued no longer, has no hold any more. The minute's
-        demand is saved with them. limit: the most sandboxes at once, when the pass read it to admit by."""
+        demand is saved with them, and told when it changed. limit: the most sandboxes at once, when the pass read it to
+        admit by."""
+        self._held, self._ended = found, self.clock()
         result.held.update({task_id: hold.reason for task_id, hold in found.items()})
         if limit is None:
             limit = await passes.part("demand limit", lambda: _read(self.max_running))
         saved = await passes.part("demand", lambda: asyncio.to_thread(_save_with_demand, found, limit))
         if saved is None:
             # The demand could not be recorded, which undid the holds saved with it: they are saved on their own.
-            saved = await asyncio.to_thread(holds.save, found), False
-        changed, new_minute = saved
+            saved = await asyncio.to_thread(holds.save, found), False, None
+        changed, new_minute, in_use = saved
         for task_id in changed:
             hold = found[task_id]
             self.events.emit(
                 "task_held", {"reason": hold.reason, "kind": hold.kind}, task_id=task_id, actor="scheduler"
+            )
+        if in_use is not None and in_use != self._told:
+            self._told = in_use
+            self.events.emit(
+                "sandboxes_changed",
+                {
+                    "alive": len(in_use.held),
+                    "waiting": len(in_use.waiting),
+                    "in_flight": in_use.in_flight,
+                    "slots": in_use.slots,
+                },
+                actor="scheduler",
             )
         if new_minute:
             # Asked once a minute, not every pass.
@@ -504,7 +580,7 @@ class Admission:
 
     async def _hand_over_messages(self) -> None:
         """Hands each operator message to its task's RunTask workflow as a signal, then marks it delivered. One
-        that cannot be sent waits for the next pass."""
+        that cannot be sent waits for a later pass."""
         if self.signal is None or not hasattr(self.tasks, "pending_messages"):
             return
         for message in await asyncio.to_thread(self.tasks.pending_messages):
@@ -513,7 +589,8 @@ class Admission:
                     message["task_id"],
                     {"message_id": message["id"], "text": message["body"], "when": message["deliver"]},
                 )
-            except Exception as err:  # noqa: BLE001 - try again next pass
+            except Exception as err:  # noqa: BLE001 - a later pass tries again
+                passes.left_undone()
                 log.warning(
                     "could not hand message %s to %s: %s",
                     message["id"],
@@ -550,7 +627,8 @@ class Admission:
                 continue
             try:
                 await self.cancel(task["id"])
-            except Exception as err:  # noqa: BLE001 - try again next pass
+            except Exception as err:  # noqa: BLE001 - a later pass tries again
+                passes.left_undone()
                 log.warning("could not cancel %s: %s", task["id"], err, extra={"problem": "outside"})
                 continue
             self._canceling.add(task["id"])
@@ -565,7 +643,8 @@ class Admission:
                 await asyncio.wait_for(
                     asyncio.to_thread(self.tasks.stopped_by_switch, task_id, retries), timeout=MARK_SECONDS
                 )
-            except Exception as err:  # noqa: BLE001 - try again next pass
+            except Exception as err:  # noqa: BLE001 - a later pass tries again
+                passes.left_undone()
                 log.warning(
                     "could not record that the kill switch stopped %s: %s",
                     task_id,
@@ -577,21 +656,20 @@ class Admission:
 
         await asyncio.gather(*(mark(task_id, retries) for task_id, retries in list(self._unmarked.items())))
 
-    async def _release_and_renew(self, result: AdmissionResult, pending: set[str]) -> None:
-        """Frees the lock rows of tasks no longer queued or running, and renews the rest by LOCK_TTL."""
+    async def _release(self, result: AdmissionResult, pending: set[str]) -> None:
+        """Frees the lock rows of tasks no longer queued or running, and of those put back in the queue since they
+        started (_sent_back)."""
         running: dict[str, str | None] = {}
         holding: dict[str, dict] = {}
-        for task_id in {row["task_id"] for row in await asyncio.to_thread(_locks)}:
-            if task_id in pending:
-                await asyncio.to_thread(_renew, task_id)
+        started = {row["task_id"]: row["acquired_at"] for row in await asyncio.to_thread(_locks)}
+        for task_id, started_at in started.items():
             try:
                 task = await asyncio.to_thread(self.tasks.get, task_id)
-            except Exception:  # noqa: BLE001 - keep the lock until the task can be read; it expires on its own
+            except Exception:  # noqa: BLE001 - keep the lock until the task can be read
+                passes.left_undone()
                 running[task_id] = self._running_goal.get(task_id)
                 continue
-            if task_id in pending or task["status"] in ("queued", *shown.LIVE):
-                if task_id not in pending:
-                    await asyncio.to_thread(_renew, task_id)
+            if task_id in pending or (task["status"] in ("queued", *shown.LIVE) and not _sent_back(task, started_at)):
                 running[task_id] = task.get("goal_id")
                 # Every task holding a lock counts as running, one in its review loop too (checks, reviews and short
                 # fix runs). A hold names it from what is read here, and its open pull request holds its paths.
@@ -819,8 +897,6 @@ class Admission:
     def _goal_spend(self, goal_id: str, goal: dict) -> tuple[Decimal, Decimal]:
         """What the goal's runs spent that its budget counts (tasks.spend.goal_spent), and what it has granted to
         its running tasks' runs that are not recorded yet (run_service.goal_grants)."""
-        from meta_harness.run_service import goal_grants
-
         tasks = self.tasks.list(None, goal_id, None)
         total = spend_sum.goal_spent(goal_id, goal, tasks, self.events.read)
         running = [task["id"] for task in tasks if task["status"] == "running"]
@@ -841,6 +917,13 @@ def _while_reviewing(task: dict) -> bool:
     return kinds.of(task) in kinds.WHILE_REVIEWING
 
 
+def _sent_back(task: dict, started_at: datetime) -> bool:
+    """Whether the task was put back in the queue after the start that took its lock, as the Task Manager does with one
+    whose run is lost (supervisor). Until that start reaches its workflow, a task is queued since before it."""
+    since = task.get("status_changed_at")
+    return task["status"] == "queued" and bool(since) and datetime.fromisoformat(str(since)) > started_at
+
+
 def _waits_elsewhere(task: dict) -> bool:
     """Whether a task in flight waits on something other than a sandbox, such as its budget, its pull request's checks
     or its paused goal, so it is not about to start a run."""
@@ -857,20 +940,21 @@ def _limit_hold(in_use: int) -> Hold:
     return Hold("system_parallel", said.waits_served(None, "system_parallel", detail)["text"], detail)
 
 
-def _save_with_demand(found: dict[str, Hold], limit: int | None) -> tuple[list[str], bool]:
+def _save_with_demand(found: dict[str, Hold], limit: int | None) -> tuple[list[str], bool, slots.InUse]:
     """Saves a pass's holds and the minute's demand in one transaction, so the two never disagree. Returns the tasks
-    whose reason is new or changed, and whether the pass began the minute."""
+    whose reason is new or changed, whether the pass began the minute, and the task sandboxes as it leaves them."""
     waiting = sum(1 for hold in found.values() if hold.kind == "system_parallel")
     with db.session(autocommit=True) as conn, conn.transaction():
-        changed = holds.save_in(conn, found)
-        return changed, slots.record_demand(conn, waiting, _running(conn), limit)
+        changed, in_flight = holds.save_in(conn, found), _running(conn)
+        began = slots.record_demand(conn, waiting, in_flight, limit)
+        return changed, began, slots.in_use_now(conn, in_flight, limit)
 
 
 def _running(conn: psycopg.Connection) -> int:
     """How many tasks are in flight, a deploy's smoke task left out: it is not work an operator would stop, and no
     demand for a larger VM. Every admitted task holds at least one area lock row."""
     row = conn.execute(
-        "SELECT count(DISTINCT task_id) FROM scheduler.repo_area_lock WHERE expires_at > now() AND repo <> %s",
+        "SELECT count(DISTINCT task_id) FROM scheduler.repo_area_lock WHERE repo <> %s",
         (str(local_repos.smoke_repo()).lower(),),
     ).fetchone()
     return int(row[0]) if row else 0
@@ -934,8 +1018,8 @@ def set_kill_switch(engaged: bool, changed_by: str, reason: str | None) -> dict:
 
 def _locks() -> list[dict]:
     with db.session(autocommit=True) as conn:
-        rows = conn.execute("SELECT task_id, repo, area FROM scheduler.repo_area_lock").fetchall()
-    return [{"task_id": r[0], "repo": r[1], "area": r[2]} for r in rows]
+        rows = conn.execute("SELECT task_id, repo, area, acquired_at FROM scheduler.repo_area_lock").fetchall()
+    return [{"task_id": r[0], "repo": r[1], "area": r[2], "acquired_at": r[3]} for r in rows]
 
 
 def _lock(
@@ -948,7 +1032,6 @@ def _lock(
     with db.session(autocommit=True) as conn, conn.transaction():
         # One admission pass at a time per repo, so two schedulers never lock the same area.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (repo,))
-        conn.execute("DELETE FROM scheduler.repo_area_lock WHERE expires_at < now()")
         held: dict[str, list[str]] = {}
         for holder, area in conn.execute(
             "SELECT task_id, area FROM scheduler.repo_area_lock WHERE repo = %s AND task_id <> %s", (repo, task_id)
@@ -960,10 +1043,12 @@ def _lock(
             return writing
         # A task with no area still holds one row, so it counts as running.
         for area in areas or [NO_AREA]:
+            # A lock never expires: a pass frees it once its task is no longer in flight (_release). The column is from
+            # when each pass renewed every lock.
             conn.execute(
-                "INSERT INTO scheduler.repo_area_lock (task_id, repo, area, expires_at) VALUES (%s, %s, %s, now() + %s) "
-                "ON CONFLICT (task_id, area) DO UPDATE SET expires_at = EXCLUDED.expires_at",
-                (task_id, repo, area, LOCK_TTL),
+                "INSERT INTO scheduler.repo_area_lock (task_id, repo, area, expires_at) "
+                "VALUES (%s, %s, %s, 'infinity') ON CONFLICT (task_id, area) DO NOTHING",
+                (task_id, repo, area),
             )
     return {}
 
@@ -1004,13 +1089,6 @@ def _area_hold(
 def _named(holders: dict[str, list[str]], names: dict[str, str]) -> str:
     """The holders as a hold names them, in the order of their ids."""
     return ", ".join(names.get(holder, holder) for holder in sorted(holders))
-
-
-def _renew(task_id: str) -> None:
-    with db.session(autocommit=True) as conn:
-        conn.execute(
-            "UPDATE scheduler.repo_area_lock SET expires_at = now() + %s WHERE task_id = %s", (LOCK_TTL, task_id)
-        )
 
 
 def _unlock(task_id: str) -> None:

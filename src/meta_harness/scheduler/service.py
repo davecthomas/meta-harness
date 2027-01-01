@@ -1,5 +1,5 @@
-"""The meta-harness scheduler service: an admission pass every MH_ADMISSION_SECONDS, a look at each server that runs
-task sandboxes (servers.py), and its REST API part.
+"""The meta-harness scheduler service: an admission pass when something it reads changed (admission.py), a look at each
+server that runs task sandboxes (servers.py), and its REST API part.
 
     GET  /v1/kill-switch     whether the kill switch is on, who changed it and why, and when a drain ends by itself
     POST /v1/kill-switch     turn it on or off: {"engaged": true, "reason": "..."}, or set a mode:
@@ -28,8 +28,10 @@ or its active configuration version), and no more than the servers hold: MH_MAX_
 server, and the room of each server that holds only task sandboxes (servers.py). Each run holds one slot
 while its sandbox is alive (slots.py). A sysadmin goal's runs take the same slots as every other.
 
-Environment: MH_MAX_SANDBOXES, MH_SERVERS_KEY, MH_ADMISSION_SECONDS (default 3),
-MH_TASKS_URL with MH_SERVICE_KEY, MH_PLANNER_URL, MH_EVENTS_URL, and the
+It follows the event log (events/following.py), which wakes both passes. An ask, a slot given back or given up,
+and room a look finds on a server are recorded here as events, so the pass that gives the free slots runs at once.
+
+Environment: MH_MAX_SANDBOXES, MH_SERVERS_KEY, MH_TASKS_URL with MH_SERVICE_KEY, MH_PLANNER_URL, MH_EVENTS_URL, and the
 Temporal address the run service uses.
 """
 
@@ -40,14 +42,15 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 
 from fastapi import Depends, FastAPI
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from meta_harness import inbound
 from meta_harness import passes
 from meta_harness import said
-from meta_harness import auth, fallback
+from meta_harness import auth, outside
+from meta_harness.events import following
 from meta_harness.run_service.sandbox import CONTROL
 from meta_harness.scheduler import admission as admission_module
 from meta_harness.scheduler import drain, servers, slots
@@ -65,6 +68,9 @@ class KillSwitchIn(BaseModel):
     mode: Literal["stop", "drain", "off"] | None = None
 
 
+# The least time between two admission passes that events wake. A start, a run's end or a saved goal sends several events
+# at once, and one pass answers them all.
+PASSES_APART_SECONDS = 1.0
 # The largest number of bytes the slot table holds.
 MOST_BYTES = 2**63 - 1
 
@@ -99,19 +105,22 @@ class SlotReleaseIn(BaseModel):
 
 def create_app(
     admission: Admission,
-    interval: float | None = None,
     operator_keys: dict[str, str] | None = None,
     service_keys: dict[str, str] | None = None,
     # Bid to lead the admission (passes.lead), as a served scheduler does: a deploy starts its next copy beside it,
     # and two copies admitting at once could start one task twice.
     lead: bool = False,
+    # Hear the event log (events/following.py), as a served scheduler does. Without it no pass runs, since nothing would
+    # wake one: a test runs its own (admission.pass_once).
+    follow: bool = False,
 ) -> FastAPI:
-    every = interval if interval is not None else fallback.seconds("MH_ADMISSION_SECONDS", 3.0)
     operators = operator_keys if operator_keys is not None else auth.keys_from_env("MH_OPERATOR_KEYS")
     services = service_keys if service_keys is not None else auth.keys_from_env("MH_SERVICE_KEYS")
     state = {"passes": 0, "last_error": None}
 
-    async def admit_turn() -> None:
+    async def admit_turn(woken: passes.Woken) -> None:
+        if outside.EVENT in woken.types:
+            outside.read_again()
         try:
             result = await admission.pass_once()
         except Exception as err:
@@ -124,34 +133,87 @@ def create_app(
         if result.canceled:
             log.info("canceled %s", ", ".join(result.canceled))
 
-    async def look_turn() -> None:
+    async def look_turn(woken: passes.Woken) -> None:
+        if outside.EVENT in woken.types:
+            outside.read_again()
         # An agent removes the runs this list lacks. So when it cannot be read, no server is asked.
-        await servers.look(await asyncio.to_thread(slots.placed))
+        roomier = await servers.look(await asyncio.to_thread(slots.placed))
         await asyncio.to_thread(servers.tell_changes, admission.events)
+        for name in roomier:
+            tell_freed(name)
+
+    def tell_freed(server: str | None) -> None:
+        """Says that a run may take a place it could not before, or that one fewer waits for a place (server None)."""
+        admission.events.emit("sandbox_slot_freed", {"server": server}, actor="scheduler")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if lead:
             passes.lead("scheduler")
-        # Each turn waits for this copy to lead (passes.every).
-        loop = looks = None
-        if every > 0:
-            looks = passes.every(
-                "server look",
-                servers.LOOK_SECONDS,
-                look_turn,
-                why="A server that stops tells nobody, so each is asked.",
+        # Each turn waits for this copy to lead (passes.on).
+        started: list[asyncio.Task[Any]] = []
+        if follow:
+            started.append(following.start("scheduler", admission.events))
+            started.append(
+                passes.on(
+                    "server look",
+                    look_turn,
+                    on=(
+                        # A deploy's command added a server.
+                        passes.On("server_state_changed", servers.was_added),
+                        # A run began or ended, so a server's disk and what it holds changed.
+                        "sandboxes_changed",
+                        # The planner recorded the main server's machine type.
+                        "machine_size_changed",
+                        # Task sandboxes start on the main server again, or do not.
+                        passes.On("outside_observed", outside.changed),
+                    ),
+                    # A server that stops tells nobody, so each added server is asked on a pace.
+                    wait=servers.until_look,
+                )
             )
-            loop = passes.every(
-                "admission",
-                every,
-                admit_turn,
-                why="It ranks the whole queue at each turn, and 3 seconds is quick enough.",
+            started.append(
+                passes.on(
+                    "admission",
+                    admit_turn,
+                    on=(
+                        # The queue, and where each task in flight stands.
+                        "task_created",
+                        "task_status_changed",
+                        "task_recovered",
+                        "task_cancel_requested",
+                        "pull_request_opened",
+                        # A person's word to a task in flight, which a pass hands to its workflow.
+                        "operator_message",
+                        "attempt_chosen",
+                        "budget_decision",
+                        "finding_dismissed",
+                        "review_proceeded",
+                        "operator_review_claimed",
+                        "operator_review_released",
+                        "operator_review_submitted",
+                        "workflow_change_approved",
+                        # What holds a queued task.
+                        "goal_changed",
+                        "goal_met",
+                        "goal_grant_returned",
+                        "config_changed",
+                        "kill_switch_changed",
+                        "health_problem_changed",
+                        passes.On("outside_observed", outside.changed),
+                        # The places to run.
+                        "sandbox_slot_asked",
+                        "sandbox_slot_freed",
+                        "server_state_changed",
+                    ),
+                    wait=admission.until_due,
+                    apart=PASSES_APART_SECONDS,
+                )
             )
         try:
             yield
         finally:
-            await passes.ended(loop, looks)
+            await passes.ended(*started)
             # Last: the lead goes once nothing this copy started still runs, so the next copy never admits beside it.
             await passes.resign()
 
@@ -224,6 +286,9 @@ def create_app(
     )
     def ask_for_a_slot(body: SlotIn, who: str = Depends(operator)) -> dict:
         slot = slots.ask(body.run_id, body.task_id, body.workflow_id, body.sandbox_limit_bytes, body.may_wait)
+        if slot["changed"]:
+            asked = {"run_id": body.run_id, "waits": slot["given_at"] is None}
+            admission.events.emit("sandbox_slot_asked", asked, actor="scheduler")
         if slot["given_at"] is None:
             return {"given": False, "server": None}
         if slot["moved_from"]:
@@ -238,14 +303,20 @@ def create_app(
         openapi_extra=spoken.route(spoken.Unspoken("Only Muxxy's services call it, to report a failed start.")),
     )
     def start_failed(run_id: str, body: StartFailedIn, who: str = Depends(operator)) -> dict:
-        return {"given_up": slots.give_up(run_id, body.why, body.servers_fault)}
+        server = slots.give_up(run_id, body.why, body.servers_fault)
+        if server:
+            tell_freed(server)
+        return {"given_up": server is not None}
 
     @app.post(
         "/v1/slots/{run_id}/release",
         openapi_extra=spoken.route(spoken.Unspoken("Only Muxxy's services call it, to give a place to run back.")),
     )
     def give_a_slot_back(run_id: str, body: SlotReleaseIn, who: str = Depends(operator)) -> dict:
-        return {"released": slots.release(run_id, body.sandbox_peak_bytes, body.database_peak_bytes)}
+        released = slots.release(run_id, body.sandbox_peak_bytes, body.database_peak_bytes)
+        if released.ended:
+            tell_freed(released.server)
+        return {"released": released.had_slot}
 
     spoken.register(app, "scheduler")
 

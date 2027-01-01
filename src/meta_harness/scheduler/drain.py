@@ -74,6 +74,14 @@ async def end_late(events: Any) -> None:
     await asyncio.to_thread(tell, events, reason, LATE)
 
 
+def ends_at() -> datetime | None:
+    """When the drain that is on ends by itself (end_late). None while nothing drains, and for a drain only a person
+    ends."""
+    with db.session(autocommit=True) as conn:
+        row = conn.execute("SELECT drain_until FROM scheduler.kill_switch WHERE id = 1 AND draining").fetchone()
+    return row[0] if row else None
+
+
 def a_persons() -> bool:
     """Whether a drain a person set is on."""
     with db.session(autocommit=True) as conn:
