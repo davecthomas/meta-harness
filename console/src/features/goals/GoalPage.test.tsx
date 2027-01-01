@@ -99,7 +99,8 @@ test("a goal that stands still in partial trouble says that it waits, and never 
   expect(screen.queryByText(/some checks may be late/)).toBeNull();
 });
 
-test("a health change alone refreshes the problem on a goal without a second initial request", async () => {
+test("a health change alone refreshes the problem on a goal, never a timer, without a second initial request", async () => {
+  fakeTime();
   const problem = { service: "planner", kind: "defect", message: "A write failed.", week_count: 3, last_seen: SAVED.created_at };
   const reads = vi.fn()
     .mockReturnValueOnce({ ...problem, freshness: "active", priority: "high" })
@@ -111,6 +112,7 @@ test("a health change alone refreshes the problem on a goal without a second ini
   });
   renderAt("/goals/g-1", <GoalPage />);
   const card = await screen.findByTestId("goal-health-problem");
+  await pass(60 * 60_000);
   expect(card.textContent).toContain("High priority defect");
   expect(reads).toHaveBeenCalledTimes(1);
   await act(() => changed({ kinds: ["health"] }));
