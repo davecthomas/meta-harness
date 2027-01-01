@@ -226,9 +226,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     @app.get(
         "/v1/goals/{goal_id}/spec",
         openapi_extra=spoken.route(
-            spoken.Unspoken(
-                "The route returns the specification's text, which can't be said. Open the spec on the goal's page."
-            )
+            spoken.Unspoken("It returns the whole text of the goal's specification.", never=spoken.Never.TOO_LONG)
         ),
     )
     def read_spec(goal_id: str, who: str = Depends(operator)) -> dict:

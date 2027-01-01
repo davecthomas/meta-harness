@@ -209,7 +209,7 @@ def router(
     @api.get(
         "/v1/config/catalog",
         openapi_extra=spoken.route(
-            spoken.Unspoken("The model pickers need the whole price list, too long to read aloud.")
+            spoken.Unspoken("It fills the model pickers with every priced model.", never=spoken.Never.FORM)
         ),
     )
     def model_catalog(who: str = Depends(operator)) -> dict:
@@ -399,7 +399,10 @@ def router(
     @api.get(
         "/v1/config/{kind}",
         openapi_extra=spoken.route(
-            spoken.Unspoken("A voice cannot name a configuration kind: use the Configuration page to read one.")
+            spoken.Unspoken(
+                "It returns a whole configuration document. GET /v1/config says each one's version and who edited it.",
+                never=spoken.Never.TOO_LONG,
+            )
         ),
     )
     def read(kind: str, who: str = Depends(operator)) -> dict:
@@ -409,7 +412,7 @@ def router(
     @api.get(
         "/v1/config/{kind}/versions",
         openapi_extra=spoken.route(
-            spoken.Unspoken("A voice cannot name a configuration kind: use the Configuration page to see its versions.")
+            spoken.Unspoken("It returns the whole document of each version.", never=spoken.Never.TOO_LONG)
         ),
     )
     def history(kind: str, who: str = Depends(operator)) -> dict:

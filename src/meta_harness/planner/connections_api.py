@@ -134,7 +134,11 @@ def register(app: FastAPI, operator: Callable[..., str], events: Events) -> None
 
     @app.get(
         "/v1/me/connections",
-        openapi_extra=spoken.route(spoken.Unspoken("Settings lists a person's connected apps.")),
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "Settings lists the apps a person connected, and disconnects one.", never=spoken.Never.SETTINGS
+            )
+        ),
     )
     async def my_connections(who: str = Depends(operator)) -> dict:
         """The caller's connected apps, newest first: `{connections: [{id, app, created_at, last_used_at}]}`."""

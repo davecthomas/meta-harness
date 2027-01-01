@@ -210,7 +210,12 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any) -> None:
 
     @app.get(
         "/v1/sysadmin/self-healing",
-        openapi_extra=spoken.route(spoken.Unspoken("It fills the self-healing card on the System Health page.")),
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It fills the Self-healing system card on New goal. The goal it names is one that the kind goal finds.",
+                never=spoken.Never.FORM,
+            )
+        ),
     )
     async def self_healing(who: str = Depends(operator)) -> dict:
         """What the card sets: the label, the title, System health's tracker and project, and Muxxy's own repo

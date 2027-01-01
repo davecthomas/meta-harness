@@ -639,7 +639,9 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
 
     @app.get(
         "/v1/goals/types",
-        openapi_extra=spoken.route(spoken.Unspoken("It lists the goal types New goal offers, in its order.")),
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It lists the goal types New goal offers, in its order.", never=spoken.Never.FORM)
+        ),
     )
     def goal_types(who: str = Depends(operator)) -> dict:
         """Every goal type, in the order New goal offers them."""

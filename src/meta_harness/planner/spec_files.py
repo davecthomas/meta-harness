@@ -165,9 +165,7 @@ def register(
     @app.get(
         "/v1/repos/{owner}/{name}/spec-files/text",
         openapi_extra=spoken.route(
-            spoken.Unspoken(
-                "The route returns a file's text, which can't be said. Pick the file when you start a goal from a spec."
-            )
+            spoken.Unspoken("It returns a file's whole text, for New goal to start from.", never=spoken.Never.TOO_LONG)
         ),
     )
     async def spec_file_text(
