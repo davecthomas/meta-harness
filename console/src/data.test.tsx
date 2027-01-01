@@ -260,6 +260,22 @@ test("a part showing several reads shares each with the parts showing it, and a 
   expect(times("/users")).toBe(1);
 });
 
+test("a part showing several reads follows each one's pace as its description changes it", async () => {
+  vi.useFakeTimers();
+  answers.set("/settings", () => "s");
+  answers.set("/users", () => "u");
+  const paced = (ms?: number) => read<string>("/settings", { on: ["config"], every: ms === undefined ? undefined : { ms, why: "a test" } });
+  const page = render(<ShowsEach of={[paced(1000), USERS]} />);
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  expect([times("/settings"), times("/users")]).toEqual([3, 1]);
+  page.rerender(<ShowsEach of={[paced(), USERS]} />);
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect([times("/settings"), times("/users")]).toEqual([3, 1]);
+  page.rerender(<ShowsEach of={[paced(2000), USERS]} />);
+  await act(() => vi.advanceTimersByTimeAsync(4500));
+  expect([times("/settings"), times("/users")]).toEqual([5, 1]);
+});
+
 test("fresh reads again and gives the answer, and a read that fails rejects with why", async () => {
   let answer: unknown = "old";
   answers.set("/settings", () => answer);

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactElement } from "react";
 import { Link } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Badge, Box, Button, Group, SegmentedControl, Stack, Text, Tooltip } from "@mantine/core";
@@ -12,21 +12,23 @@ import { dateTimeWithZone, duration, durationWords, money, timeWithZone } from "
 import { type BoxColor } from "../../components/boxBorder";
 import { DiagramCard } from "../../diagram/Card";
 import { LINE, LINE_WIDTH } from "../../diagram/line";
-import { checksLine } from "./Checks";
-import { ended } from "./checkState";
+import { checksLine, useCommitChecks } from "./Checks";
+import { stillGoing } from "./checkState";
 import { CheckDiagram, pictureWidth } from "./CheckFlow";
 import { WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { taskLive } from "./shownStatus";
 import { Timeline } from "./Timeline";
-import { COLUMNS, candidateName, linkLabel, over, rows, steps, took, totals, withWait, type Step, type Tone } from "./path";
+import { COLUMNS, candidateName, isChecks, linkLabel, over, pictured, rows, steps, took, totals, withWait, type Step, type Tone } from "./path";
 
 // The picture's measures, in pixels: a stage's column, the gap between two, and the strip a loop back is drawn in.
 const WIDE = 184;
 const GAP = 16;
 const BACK = 34;
+// The workflows opened on a step nobody has opened one on.
+const NONE: ReadonlySet<string> = new Set();
 
-// The center of each stage, in pixels. One stage is wider when it holds the checks picture, so the line
+// The center of each stage, in pixels. A stage is wider when it holds a picture of a commit's checks, so the line
 // through a row follows the stages as they are drawn, not an even grid.
 function centers(widths: number[]): number[] {
   const at: number[] = [];
@@ -78,34 +80,117 @@ export function About({ step }: { step: Step }) {
   );
 }
 
-// checks: how the code host's checks stand, shown on the step that waits for them.
-// The open checks step, with the commit's workflows drawn inside it. The card stays the checks step: its mark,
-// a blue edge while the checks are still going, the time so far, and the summary line. A job with no log asks
-// the page to open the Checks tab at that row.
-function ChecksStep({ step, now, checks, stacked, onShowRow }: { step: Step; now: number; checks: PullChecks; stacked: boolean; onShowRow?: (name: string) => void }) {
-  const going = checks.state === "pending" || checks.state === "none" || checks.checks.some((check) => !ended(check));
-  const edge: BoxColor = !going && checks.state === "failed" ? "red" : !going && checks.state === "passed" ? "teal" : !going && checks.state === "stopped" ? "neutral" : "blue";
+// A step's title on its card.
+function Title({ step }: { step: Step }) {
+  return <Text size="sm" fw={600} lh={1.25} style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }} data-testid="step-title">{step.title}</Text>;
+}
+
+// What a step's card says under its title: why or how it ended, its model, its numbers and its notes. progress: how
+// the checks it waits for stand.
+function Words({ step, now, progress }: { step: Step; now: number; progress?: string }) {
+  return (
+    <>
+      {step.detail && <Text size="xs" c={step.tone === "bad" ? "red" : "dimmed"} lineClamp={2} style={{ overflowWrap: "anywhere" }}><Said raw={step.detail} inline /></Text>}
+      {step.candidate && <Text size="xs" c="dimmed" truncate>{candidateName(step.candidate)}</Text>}
+      {numbers(step, now) && <Text size="xs" ff="monospace">{numbers(step, now)}</Text>}
+      {progress !== undefined && <Text size="xs" data-testid="step-checks">{progress}</Text>}
+      {step.notes.map((n, i) => (
+        <Group key={i} gap={4} wrap="nowrap" align="flex-start">
+          <IconNote size={12} style={{ flexShrink: 0, marginTop: 3 }} />
+          <Text size="xs" lineClamp={2} style={{ minWidth: 0, overflowWrap: "anywhere" }}>{n}</Text>
+        </Group>
+      ))}
+    </>
+  );
+}
+
+// The hover of a step's card, on the part of it that is a control.
+function Hover({ step, children }: { step: Step; children: ReactElement }) {
+  return <Tooltip label={<About step={step} />} multiline withArrow openDelay={250} position="bottom">{children}</Tooltip>;
+}
+
+// How the pictures of a path's checks steps are drawn. held: an outside system holds the task, so a failure raises no
+// alarm. stacked: the jobs run down the page. opened, onOpen: the passed workflows a person opened, by step.
+// onShowRow: a job with no log asks the page to open the Checks tab at its row, on the step's commit.
+interface Drawing {
+  now: number;
+  held: boolean;
+  stacked: boolean;
+  opened: (step: Step) => ReadonlySet<string>;
+  onOpen: (step: Step, path: string) => void;
+  onShowRow?: (name: string, sha?: string) => void;
+}
+
+// The workflows of a checks step's commit, as both views of the steps draw them.
+function StepChecks({ step, checks, now, held, stacked, opened, onOpen, onShowRow }: Drawing & { step: Step; checks: PullChecks }) {
+  return (
+    <CheckDiagram
+      checks={checks}
+      past={!waitsForChecks(step)}
+      held={held}
+      now={now}
+      stacked={stacked}
+      opened={opened(step)}
+      onOpen={(path) => onOpen(step, path)}
+      onRow={onShowRow && ((name) => onShowRow(name, step.sha))}
+    />
+  );
+}
+
+// The same picture under a step opened in the Steps view, whose commit is read only then. It keeps its own clock: a
+// replaced commit's check can still be going once the task, and the page's clock with it, has stopped.
+function ReadStepChecks({ taskId, sha, ...drawn }: Omit<Drawing, "now"> & { taskId: string; sha: string; step: Step }) {
+  const [checks] = useCommitChecks(taskId, [sha]);
+  const now = useNow(!!checks && stillGoing(checks), TICK_MS);
+  return checks && <StepChecks {...drawn} checks={checks} now={now} />;
+}
+
+// A step with its commit's workflows drawn inside it. The card stays the step it was: its mark, its edge, its words
+// and its time, and the dashed box of a task a stopped check left waiting for its operator. While the step waits for
+// the checks, the edge follows them, blue until they end, and a line sums them up. The box holds links and buttons, so
+// it is no control itself: its title does what the plain card does, which for a checks step is to open the Checks tab.
+function ChecksStep({ step, picked, onPick, checks, ...drawing }: Drawing & { step: Step; picked: boolean; onPick: () => void; checks: PullChecks }) {
+  const { now } = drawing;
+  const kind = boxKind(step);
   const Icon = boxIcon(step);
+  const going = checks.state === "pending" || checks.state === "none" || stillGoing(checks);
+  const waiting: BoxColor = !going && checks.state === "failed" ? "red" : !going && checks.state === "passed" ? "teal" : !going && checks.state === "stopped" ? "neutral" : "blue";
+  const waits = waitsForChecks(step);
+  const edge = waits ? waiting : EDGES[step.tone];
   return (
     <DiagramCard
       edge={edge}
-      icon={<Icon size={15} color={KIND_COLORS.checks} style={{ flexShrink: 0, marginTop: 2 }} data-testid="step-icon" data-kind="checks" />}
-      title={<Text size="sm" fw={600} lh={1.25} style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }} data-testid="step-title">{step.title}</Text>}
+      dashed={step.kind === "parked"}
+      pressed={picked}
+      tone={waits ? undefined : step.tone}
+      icon={<Icon size={15} color={KIND_COLORS[kind]} style={{ flexShrink: 0, marginTop: 2 }} data-testid="step-icon" data-kind={kind} />}
+      title={(
+        <Hover step={step}>
+          <Anchor component="button" type="button" c="var(--mantine-color-text)" ta="left" underline="hover" onClick={onPick} style={{ flex: 1, minWidth: 0 }}><Title step={step} /></Anchor>
+        </Hover>
+      )}
       testId={`step-${step.key}`}
     >
-      <Text size="xs" ff="monospace" c={edge === "blue" ? "blue" : undefined} fw={edge === "blue" ? 600 : undefined}>{`${duration(took(step, now))} so far`}</Text>
-      <Text size="xs" c="dimmed" data-testid="step-checks">{checksLine(checks, now)}</Text>
-      <CheckDiagram checks={checks} held={false} now={now} stacked={stacked} onRow={onShowRow} />
+      {!waits ? <Words step={step} now={now} /> : (
+        <>
+          <Text size="xs" ff="monospace" c={edge === "blue" ? "blue" : undefined} fw={edge === "blue" ? 600 : undefined}>{`${duration(took(step, now))} so far`}</Text>
+          <Text size="xs" c="dimmed" data-testid="step-checks">{checksLine(checks, now)}</Text>
+        </>
+      )}
+      <StepChecks {...drawing} step={step} checks={checks} />
     </DiagramCard>
   );
 }
 
-function StepCard({ step, now, picked, onPick, checks, planner, stacked, onShowRow }: { planner?: boolean; step: Step; now: number; picked: boolean; onPick: () => void; checks?: PullChecks | null; stacked: boolean; onShowRow?: (name: string) => void }) {
-  if (waitsForChecks(step) && checks?.flows?.length) return <ChecksStep step={step} now={now} checks={checks} stacked={stacked} onShowRow={onShowRow} />;
+// checks: how the code host's checks stand, said on the step that waits for them. picture: the checks this step draws,
+// when it draws any. A commit not read, or read with no workflows, leaves the plain card.
+function StepCard({ step, picked, onPick, checks, picture, planner, ...drawing }: Drawing & { planner?: boolean; step: Step; picked: boolean; onPick: () => void; checks?: PullChecks | null; picture?: PullChecks }) {
+  if (picture) return <ChecksStep {...drawing} step={step} picked={picked} onPick={onPick} checks={picture} />;
+  const { now } = drawing;
   const kind = boxKind(step, planner);
   const Icon = boxIcon(step, planner);
   return (
-    <Tooltip label={<About step={step} />} multiline withArrow openDelay={250} position="bottom">
+    <Hover step={step}>
       <DiagramCard
         edge={EDGES[step.tone]}
         dashed={step.kind === "wait" || step.kind === "parked"}
@@ -114,21 +199,12 @@ function StepCard({ step, now, picked, onPick, checks, planner, stacked, onShowR
         onClick={onPick}
         testId={`step-${step.key}`}
         icon={<Icon size={15} color={KIND_COLORS[kind]} style={{ flexShrink: 0, marginTop: 2 }} data-testid="step-icon" data-kind={kind} />}
-        title={<Text size="sm" fw={600} lh={1.25} style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }} data-testid="step-title">{step.title}</Text>}
+        title={<Title step={step} />}
         aside={step.chosen ? <Badge size="xs" color="teal" variant="light" style={{ flexShrink: 0 }}>Chosen</Badge> : undefined}
       >
-        {step.detail && <Text size="xs" c={step.tone === "bad" ? "red" : "dimmed"} lineClamp={2} style={{ overflowWrap: "anywhere" }}><Said raw={step.detail} inline /></Text>}
-        {step.candidate && <Text size="xs" c="dimmed" truncate>{candidateName(step.candidate)}</Text>}
-        {numbers(step, now) && <Text size="xs" ff="monospace">{numbers(step, now)}</Text>}
-        {waitsForChecks(step) && checks && <Text size="xs" data-testid="step-checks">{checksLine(checks, now)}</Text>}
-        {step.notes.map((n, i) => (
-          <Group key={i} gap={4} wrap="nowrap" align="flex-start">
-            <IconNote size={12} style={{ flexShrink: 0, marginTop: 3 }} />
-            <Text size="xs" lineClamp={2} style={{ minWidth: 0, overflowWrap: "anywhere" }}>{n}</Text>
-          </Group>
-        ))}
+        <Words step={step} now={now} progress={waitsForChecks(step) && checks ? checksLine(checks, now) : undefined} />
       </DiagramCard>
-    </Tooltip>
+    </Hover>
   );
 }
 
@@ -155,7 +231,7 @@ function Picked({ step, events, onOpenRun, onOpenReviews }: { step: Step; events
 
 // Whether a step is the wait for the code host's checks, still going.
 export function waitsForChecks(step: Step | undefined): boolean {
-  return !!step && !step.end && (step.kind === "checks" || step.kind === "merge_checks");
+  return !!step && !step.end && isChecks(step);
 }
 
 // What the task is doing now and for how long, counted by the second: the newest step of its path while that
@@ -192,7 +268,7 @@ export function NowLine({ events, checks, compact }: { events: MhEvent[]; checks
 export function opens(step: Step): "reviews" | "terminal" | "checks" | "changes" | null {
   if (step.kind === "review" && step.round !== undefined) return "reviews";
   if (step.runId) return "terminal";
-  if (step.kind === "checks" || step.kind === "merge_checks") return "checks";
+  if (isChecks(step)) return "checks";
   if (step.kind === "pull_request" || step.kind === "merged") return "changes";
   return null;
 }
@@ -213,7 +289,9 @@ function readView(): "list" | "diagram" {
 // waits: what the task's open wait says now, as the task read serves it (path.ts withWait).
 // system: the outside system that holds the task, when one does. Its steps then raise no alarm (a step that
 // failed there is drawn as any other) and the summary says what it waits on.
-export function TaskPath(props: { waits?: { title: string; detail: string; parked?: string } | null; system?: string | null; standing?: TaskStanding | null; ended?: boolean; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes", sha?: string) => void; onShowRow?: (name: string) => void }) {
+// checks: how the checks the task waits for now stand, for the step that waits. Every other checks step reads its own
+// commit's (path.ts pictured).
+export function TaskPath(props: { taskId: string; waits?: { title: string; detail: string; parked?: string } | null; system?: string | null; standing?: TaskStanding | null; ended?: boolean; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes", sha?: string) => void; onShowRow?: (name: string, sha?: string) => void }) {
   const drawn = withWait(steps(props.events), props.waits);
   const path = props.system ? drawn.map((s) => (s.tone === "bad" ? { ...s, tone: "plain" as const } : s)) : drawn;
   // A link that names a run opens on that run's step.
@@ -229,9 +307,25 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
       // The choice holds for this page only.
     }
   };
+  // The passed workflows a person opened, by the key of the step that draws them. The path keeps them because a
+  // stage is as wide as what is open in it.
+  const [opened, setOpened] = useState<Readonly<Record<string, ReadonlySet<string>>>>({});
+  // The commits the checks steps draw. The diagram reads each one. The Steps view reads one when its step opens.
+  const waiting = path.find(waitsForChecks);
+  const commits = pictured(path, waiting ? props.checks?.sha : undefined);
+  const reads = view === "diagram" ? [...commits] : [];
+  const read = useCommitChecks(props.taskId, reads.map(([, sha]) => sha));
+  // The checks each step draws as a picture, by the step's key. The step still waiting draws those the page reads.
+  const shownChecks = props.system ? null : props.checks;
+  const pictures = new Map<string, PullChecks>();
+  reads.forEach(([key], i) => {
+    const checks = read[i];
+    if (checks?.flows?.length) pictures.set(key, checks);
+  });
+  if (waiting && shownChecks?.flows?.length) pictures.set(waiting.key, shownChecks);
   // Steps still going show their time so far, counted by the second, so the page is seen to be alive while a
-  // run or a wait goes on. Nothing is read from the service for it.
-  const going = path.some((s) => !s.end);
+  // run or a wait goes on. So does a check still going on a commit drawn. Nothing is read from the service for it.
+  const going = path.some((s) => !s.end) || [...pictures.values()].some(stillGoing);
   const now = useNow(going, TICK_MS);
   if (!path.length) return <Text size="sm" c="dimmed">Nothing yet: the task hasn't started. Each step shows here as it happens.</Text>;
   const sum = totals(path, now);
@@ -261,12 +355,28 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
     setPicked(picked === s.key ? null : s.key);
     if (s.runId && picked !== s.key) props.onPickRun?.(s.runId);
   };
-  // The stage that holds the open checks step is as wide as its jobs. The others stay one card wide.
-  const waiting = !props.system && props.checks?.flows?.length ? path.find((step) => waitsForChecks(step)) : undefined;
-  const colWidths = COLUMNS.map((_, index) => (waiting && waiting.column === index ? Math.max(WIDE, pictureWidth(props.checks!)) : WIDE));
+  const drawing: Drawing = {
+    now, held: !!props.system, stacked: narrow, onShowRow: props.onShowRow,
+    opened: (s) => opened[s.key] ?? NONE,
+    onOpen: (s, flow) => setOpened((all) => ({ ...all, [s.key]: new Set(all[s.key]).add(flow) })),
+  };
+  const card = (s: Step) => <StepCard key={s.key} {...drawing} step={s} planner={props.planner} checks={shownChecks} picture={pictures.get(s.key)} picked={picked === s.key} onPick={() => pick(s)} />;
+  // The same picture for the Steps view, under the checks step a person opens.
+  const underStep = (s: Step) => {
+    const sha = commits.get(s.key);
+    if (sha) return <ReadStepChecks {...drawing} taskId={props.taskId} sha={sha} step={s} />;
+    return waitsForChecks(s) && shownChecks && <StepChecks {...drawing} step={s} checks={shownChecks} />;
+  };
+  // How wide a step's card is on a wide screen: one stage, or as wide as the picture it draws. A card keeps its own
+  // width in a stage that another step's picture widened, so a plain card is not stretched across the jobs of a neighbor.
+  const widthOf = (s: Step): number => {
+    const picture = pictures.get(s.key);
+    return picture ? Math.max(WIDE, pictureWidth(picture, waitsForChecks(s) ? undefined : drawing.opened(s))) : WIDE;
+  };
+  // A stage is as wide as the widest card in it.
+  const colWidths = COLUMNS.map((_, column) => Math.max(WIDE, ...path.filter((s) => s.column === column).map(widthOf)));
   const center = centers(colWidths);
   const width = colWidths.reduce((sum, w) => sum + w, 0) + GAP * (colWidths.length - 1);
-  const shownChecks = props.system ? null : props.checks;
   return (
     <div data-testid="task-path">
       {/* The time from start is the page's pulse: large, and counted by the second while the task goes on. */}
@@ -284,7 +394,7 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
       </Stack>
       <SegmentedControl size="xs" mb="sm" value={view} onChange={choose} data={[{ value: "list", label: "Steps" }, { value: "diagram", label: "Diagram" }]} aria-label="How the steps are shown" />
       {view === "list" ? (
-        <StepList standing={props.standing} ended={props.ended} path={path} events={props.events} now={now} pick={props.pick} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />
+        <StepList standing={props.standing} ended={props.ended} path={path} events={props.events} now={now} pick={props.pick} picture={underStep} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />
       ) : (
       <>
       {narrow ? (
@@ -303,9 +413,7 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
                 return (
                   <Stack key={c} gap={6} data-testid={`path-stage-${r}-${column}`}>
                     <Text size="xs" fw={700} c="dimmed" tt="uppercase">{c}</Text>
-                    {here.map((s) => (
-                      <StepCard key={s.key} step={s} planner={props.planner} now={now} checks={shownChecks} stacked picked={picked === s.key} onPick={() => pick(s)} onShowRow={props.onShowRow} />
-                    ))}
+                    {here.map(card)}
                   </Stack>
                 );
               })}
@@ -332,19 +440,7 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
                   <div style={{ display: "grid", gridTemplateColumns: colWidths.map((w) => `${w}px`).join(" "), columnGap: GAP, position: "relative", alignItems: "start" }}>
                     {COLUMNS.map((_, column) => (
                       <Stack key={column} gap={6}>
-                        {row.steps.filter((s) => s.column === column).map((s) => (
-                          <StepCard
-                            key={s.key}
-                            step={s}
-                            planner={props.planner}
-                            now={now}
-                            checks={shownChecks}
-                            stacked={false}
-                            onShowRow={props.onShowRow}
-                            picked={picked === s.key}
-                            onPick={() => pick(s)}
-                          />
-                        ))}
+                        {row.steps.filter((s) => s.column === column).map((s) => <div key={s.key} style={{ width: widthOf(s) }}>{card(s)}</div>)}
                       </Stack>
                     ))}
                   </div>

@@ -260,6 +260,8 @@ function fold(path: Step[]): Step[] {
         t.start = s.start;
         t.end = s.end;
         t.notes = [...t.notes, ...s.notes.filter((n) => !t.notes.includes(n))];
+        // A checks step is its newest round, and so is its commit.
+        t.sha = s.sha;
       });
       out.length -= len;
       break;
@@ -736,7 +738,7 @@ export function steps(events: MhEvent[]): Step[] {
         const step = add({
           key: `p${e.position}`, kind: "merge_checks", column: 4, title: mergeChecksTitle(merge), detail: withBaseFailures(merge.live === true ? `${merge.deploy_check} passed` : (merge.failed ?? []).join(", "), merge.inherited),
           tone: stops && merge.state !== "failed" ? "plain" : checksTone(String(merge.state)), start: lastEnd(time), end: time,
-          outcome: stops && merge.state !== "failed" ? "stopped" : checkOutcome(String(merge.state)),
+          outcome: stops && merge.state !== "failed" ? "stopped" : checkOutcome(String(merge.state)), sha: merge.merge_sha || undefined,
         });
         checked.set(String(merge.merge_sha ?? ""), step);
         stoppedMerge = stops ? step : null;
@@ -832,6 +834,26 @@ export function rows(path: Step[]): Row[] {
   return out;
 }
 
+// Whether a step is a round of the code host's checks, on a pull request's commit or its merge commit.
+export const isChecks = (step: Pick<Step, "kind">): boolean => step.kind === "checks" || step.kind === "merge_checks";
+
+// The commit whose workflows each step draws, by the step's key. Only a round of checks that ended names its commit:
+// the open wait has none, and nor does a step that says checks were started again. A round keeps its commit when a
+// stopped check ends the review loop on it and the step becomes the task's wait for its operator, so that step draws
+// what stopped. The code host keeps only how a commit's checks stand now, never how they stood when a step ended. So of
+// two steps that name one commit only the newest draws it: on the earlier one, the picture would show what happened
+// after that step. waitingOn: the commit the open wait for checks reads, whose picture is that step's.
+export function pictured(path: readonly Step[], waitingOn?: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const taken = new Set([waitingOn]);
+  for (const step of [...path].reverse()) {
+    if (!step.sha || taken.has(step.sha)) continue;
+    taken.add(step.sha);
+    out.set(step.key, step.sha);
+  }
+  return out;
+}
+
 const WAITS: StepKind[] = ["wait", "parked", "checks", "merge_checks"];
 
 // The whole path in numbers: how long, how much of that was waiting, what it cost, and how often it looped.
@@ -848,7 +870,7 @@ export function totals(path: Step[], now = Date.now()): { elapsed: number; waite
     elapsed,
     waited,
     worked: elapsed - waited,
-    checks: path.filter((s) => s.kind === "checks" || s.kind === "merge_checks").reduce((sum, s) => sum + took(s, now), 0),
+    checks: path.filter(isChecks).reduce((sum, s) => sum + took(s, now), 0),
     usd: path.reduce((sum, s) => sum + (s.usd ?? 0), 0),
     runs: path.filter((s) => s.runId).length,
     rounds: Math.max(0, ...path.map((s) => s.round ?? 0)),

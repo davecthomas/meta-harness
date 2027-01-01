@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { MhEvent } from "../../api";
-import { STEP_EVENTS, candidateName, linkLabel, mergeChecksTitle, mergedBy, onBaseToo, rows, steps, totals, withBaseFailures, withWait } from "./path";
+import { STEP_EVENTS, candidateName, linkLabel, mergeChecksTitle, mergedBy, onBaseToo, pictured, rows, steps, totals, withBaseFailures, withWait } from "./path";
 import { leaks } from "../../said";
 
 let n = 0;
@@ -740,4 +740,49 @@ test("a pull request that waits for a reviewer on GitHub is never titled Ready t
     expect(path.at(-1)!).toMatchObject({ title, column: 4, tone: "warn" });
     expect(path.filter((step) => step.title.startsWith("Ready to merge"))).toEqual([]);
   }
+});
+
+// --- Which checks steps draw their commit's workflows (VL-17111) ---
+
+const CHECKED = (head_sha: string, state = "passed", failed: string[] = []) => ev("pull_request_checks", { head_sha, state, failed }, 300);
+// What each step that draws a commit's workflows is titled, with the commit, in the path's order.
+const drawn = (path: ReturnType<typeof steps>, waitingOn?: string) => {
+  const commits = pictured(path, waitingOn);
+  return path.filter((s) => commits.has(s.key)).map((s) => [s.title, commits.get(s.key)]);
+};
+
+test("each ended checks step draws the commit it names, a merge commit's too, and no other step draws one", () => {
+  const path = steps([
+    ...START(), ...run(1, "task", "complex", 600, "3.50"), ev("pull_request_opened", { pr_url: PR, files: ["a"] }, 5), CHECKED("c1", "failed", ["tests"]),
+    ...run(2, "fix", "fix", 90, "0.10"), CHECKED("c2"),
+    ev("pull_request_merged", { pr_url: PR, merge_sha: "m1" }, 5), ev("merge_checks", { merge_sha: "m1", state: "passed", failed: [] }, 400),
+    ev("task_status_changed", { from: "running", to: "closed", reason: "merged" }),
+  ]);
+  expect(path.find((s) => s.kind === "merge_checks")?.sha).toBe("m1");
+  expect(drawn(path)).toEqual([["Checks failed", "c1"], ["Checks passed", "c2"], ["Merge commit's checks passed", "m1"]]);
+  // An event from before it named its commit draws none.
+  expect(drawn(steps([...START(), ...OPENED()]))).toEqual([]);
+});
+
+test("a checks step folded from several rounds is the newest round's commit", () => {
+  const path = steps([CHECKED("c1"), CHECKED("c2")]);
+  expect(path.map((s) => [s.title, s.times, s.sha])).toEqual([["Checks passed", 2, "c2"]]);
+  expect(drawn(path)).toEqual([["Checks passed", "c2"]]);
+});
+
+test("of two steps on one commit only the newest draws it, and the step that waits for a commit's checks draws that commit", () => {
+  const twice = steps([CHECKED("c1", "failed", ["tests"]), CHECKED("c1")]);
+  expect(twice.map((s) => s.title)).toEqual(["Checks failed", "Checks passed"]);
+  expect(drawn(twice)).toEqual([["Checks passed", "c1"]]);
+  // The checks of c1 run again, so the open step reads c1 as it stands now.
+  expect(drawn(steps([CHECKED("c0", "failed", ["lint"]), CHECKED("c1", "failed", ["tests"])]), "c1")).toEqual([["Checks failed", "c0"]]);
+  // A stopped check that ended the review loop keeps its commit: the step the task waits at draws what stopped, and
+  // the earlier step on that commit stays plain.
+  expect(drawn(steps([...START(), CHECKED("c5", "failed", ["tests"]), ...STOPPED_END()]))).toEqual([["A check stopped at its time limit", "c5"]]);
+});
+
+test("a step that says checks were started again draws no commit, and nor does the wait that follows it", () => {
+  const path = steps([...START(), ...run(1, "task", "complex", 600, "3.50"), ev("pull_request_opened", { pr_url: PR, files: ["a"] }, 5), STARTED()]);
+  expect(path.slice(-2).map((s) => s.title)).toEqual(["Checks started again", "Waiting for the pull request's checks"]);
+  expect(drawn(path)).toEqual([]);
 });
