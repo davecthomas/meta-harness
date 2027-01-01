@@ -30,15 +30,21 @@ def _run(app: Any, host: str, port: int, own: int | None) -> None:
 
 
 def _served(app: Any) -> Any:
-    """Serve through the last request, then flush problem reports before Uvicorn finishes shutdown."""
-    from meta_harness import inbound, problems
+    """Serve through the last request, then flush problem reports before Uvicorn finishes shutdown. Meanwhile, tell
+    systemd that the event loop turns."""
+    from meta_harness import inbound, passes, problems, watchdog
 
     before = app.router.lifespan_context
 
     @asynccontextmanager
     async def lifespan(running: Any) -> AsyncIterator[Any]:
-        async with problems.reporting(), before(running) as state:
-            yield state
+        # Before anything that can wait: a startup that takes long still sends the message.
+        telling = watchdog.start()
+        try:
+            async with problems.reporting(), before(running) as state:
+                yield state
+        finally:
+            passes.stop(telling)
 
     app.router.lifespan_context = lifespan
     return inbound.answered_at_stop(app)

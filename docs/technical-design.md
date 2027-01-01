@@ -144,7 +144,8 @@ goals every minute, and the scheduler checks tasks every three seconds. Both int
 Temporal. The worker takes its work from Temporal and updates the task service. It tells the scheduler when each
 sandbox starts and goes. The edge forwards the console's requests to the API services.
 
-**When one fails.** systemd restarts it. An error in one goal's sweep does not stop the others. A failed scheduler or
+**When one fails.** systemd restarts a service that exits, and one whose event loop has stopped for five minutes
+([The watchdog](#the-watchdog)). An error in one goal's sweep does not stop the others. A failed scheduler or
 Task Manager pass is logged, and the next pass runs. If a workflow cannot start, the scheduler releases the task's
 lock and tries again. If an admitted or running task has had no workflow for three minutes, the Task Manager recovers
 it. It does this up to three times, and the next recovery fails the task.
@@ -5761,7 +5762,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: PR history, admission, announced changes, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: PR history, admission, announced changes, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version, systemd watchdog. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -5804,6 +5805,21 @@ both raises an error.
   stops again at its next event.
 - **What each pass did:** `passes.statuses()` counts the turns an event started and those the timer started, and gives
   each pass's `on` or `why`. The Health page's Events part lists the planner's.
+
+### The watchdog
+
+A service can stay up and stop working. The four API services and the worker tell systemd every 30 seconds that their
+event loop still turns (`watchdog.py`). systemd ends a service that has sent no message for five minutes and starts it
+again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the service's unit file (`deploy/vm/units`).
+
+- **What the message proves:** the event loop turns, and nothing more. It goes out on the event loop, so a full thread
+  pool cannot stop it. A service whose database is down still sends it, since a restart would not help. A pass stuck in a
+  thread leaves the loop turning too, and brings no restart.
+- **Where it starts:** `cli._served` starts the pass before the service's own startup, and `worker.main` starts it before
+  the worker connects to anything. Without the socket systemd names in `NOTIFY_SOCKET`, no pass starts. That is so on a
+  laptop, on the edge and for the sandbox agent, whose unit sets no watchdog.
+- **The restart:** systemd stops the service at once, with SIGABRT. Python's `faulthandler` then writes where each thread
+  was to the journal. The worker's activities do not get the 60 seconds to finish that a deploy gives them.
 
 ### Errors and costs
 

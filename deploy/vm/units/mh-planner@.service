@@ -17,6 +17,9 @@ Restart=always
 # service gives its requests a few seconds (cli.py), and systemd ends it after fifteen.
 TimeoutStopSec=15
 RestartSec=3
+# The service tells systemd every 30 seconds that its event loop still turns (src/meta_harness/watchdog.py). After five
+# minutes with no message, systemd ends the service and starts it again.
+WatchdogSec=300
 
 [Install]
 WantedBy=multi-user.target

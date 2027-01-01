@@ -111,6 +111,9 @@ MH_TASKS_URL = Setting("MH_TASKS_URL")
 MH_TASK_API_KEY = Setting("MH_TASK_API_KEY", secret=True)
 MH_VERSION = Setting("MH_VERSION")
 MH_ZONE = Setting("MH_ZONE")
+# The socket systemd reads a service's messages from (watchdog.py). systemd sets it for a unit with `WatchdogSec`, and
+# nobody sets it by hand.
+NOTIFY_SOCKET = Setting("NOTIFY_SOCKET")
 OPENAI_API_KEY = Setting("OPENAI_API_KEY", secret=True)
 RUNS_DIR = Setting("RUNS_DIR")
 # The most disk, in GB, one run may use: its workspace and reads, and what its container writes (disk_watch.py).

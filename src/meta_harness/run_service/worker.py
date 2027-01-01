@@ -27,7 +27,7 @@ from meta_harness.config import advanced
 from meta_harness.config import skills as shipped_skills
 from meta_harness.outbound import findings
 from meta_harness.outbound import rules as writing_rules
-from meta_harness import passes, problems
+from meta_harness import passes, problems, watchdog
 from meta_harness.run_service import events, provenance_headers, routing, run_folders
 from meta_harness import logs
 from meta_harness.logs import JournalFormatter
@@ -184,6 +184,16 @@ ACTIVITIES = (
 
 
 async def main() -> None:
+    """Runs the worker until it is told to stop, and tells systemd meanwhile that its event loop turns (watchdog.py)."""
+    telling = watchdog.start()
+    try:
+        await _work()
+    finally:
+        passes.stop(telling)
+
+
+async def _work() -> None:
+    """Checks the worker's settings, then takes work from the task queue until it is told to stop."""
     _configure_logging()
     try:
         for line in routing.validate():
