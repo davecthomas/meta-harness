@@ -37,7 +37,7 @@ A service tells systemd every 30 seconds that its event loop still turns. system
 - The sandbox agent is served through `cli._served` too. Its unit sets no watchdog, so it gets no socket and sends nothing.
 - The restart is a hard stop, as a crash is. The worker's activities start again on the next worker, and each spends one try.
 
-The sender and the unit files go in one pull request. A running service gets the watchdog and its socket at its next start, never from `daemon-reload` (checked on systemd 252, which production runs). A deploy points at the new code before it installs the new units, so each service starts under its new unit with its new code. A rollback points at the older code and then installs the older units (`deploy/vm/services.sh`).
+The sender and the unit files go in one pull request. A running service gets the watchdog and its socket at its next start, never from `daemon-reload` (checked on systemd 252, which production runs). A deploy installs the new units, then points at the new code, then starts each service again, so each starts under its new unit with its new code. A service that crashes in the seconds between runs the old code under the new unit until the deploy replaces it. A rollback installs the older units again (`deploy/vm/services.sh`).
 
 ### The screen stops watching for a stopped pass
 
