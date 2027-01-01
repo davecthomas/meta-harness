@@ -33,6 +33,7 @@ import logging
 import re
 from typing import Any
 
+import psycopg
 from psycopg.rows import dict_row
 
 from meta_harness import db, prompts, said
@@ -54,6 +55,15 @@ _CHANGE = re.compile(r"\n?\s*Change:\s*", re.IGNORECASE)
 # How long a saved version waits for its review to start. Past that the review reads as not started: a review
 # that cannot start holds nothing without saying why.
 DUE_SECONDS = 180
+
+
+def tasks_of(conn: psycopg.Connection, goal_id: str) -> dict[int, str]:
+    """The review task of each version of the goal's plan that has one, by version, with none of its findings. A
+    version reviewed again has its newest review's. A review that could not start has no task (not_started)."""
+    rows = conn.execute(
+        "SELECT version, task_id FROM planner.plan_review WHERE goal_id = %s AND task_id IS NOT NULL", (goal_id,)
+    ).fetchall()
+    return dict(rows)
 
 
 def set_enabled(goal_id: str, on: bool) -> None:

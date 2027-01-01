@@ -97,6 +97,7 @@ from meta_harness.planner import (
     link_changes,
     branch_checks,
     person_hold_api,
+    lanes,
     person_steps,
     aside,
     goals,
@@ -4804,6 +4805,7 @@ def create_app(
     close_removed.register(app, operator, load, tracker, events)
     app.state.plan_issue_again = plan_issue_again.planner(load, tasks, events, apply_change)
     person_hold_api.register(app, operator, app.state.plan_issue_again)
+    lanes.register(app, operator, load, tasks)
     goal_cleanup.register(app, operator)
     spec_files.register(app, operator, readable)
     pull_request_goal.register(app, operator, readable)

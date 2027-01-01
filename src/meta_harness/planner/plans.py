@@ -32,7 +32,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import call_provenance, errors, work
-from meta_harness.planner import person_steps, split_rule
+from meta_harness.planner import person_steps, split_rule, store
+from meta_harness.tasks import kinds
 from meta_harness.trackers import refs as tracker_refs, registry as tracker_registry
 from meta_harness.issue_text import checks_as_written, is_command, issue_paths
 
@@ -1237,6 +1238,17 @@ def created_refs(conn: psycopg.Connection, goal_id: str) -> set[str]:
     return {str(ref) for (created,) in rows for ref in (created or {}).values()}
 
 
+def approved_decision(conn: psycopg.Connection, goal_id: str, ref: str) -> dict[str, Any] | None:
+    """What the newest approved version of the goal's plan that decided on the issue decided (clean_item). None when
+    none did."""
+    row = conn.execute(
+        "SELECT item FROM planner.plan, jsonb_array_elements(items) item WHERE goal_id = %s AND tracked IS NOT NULL "
+        "AND item->>'ref' = %s ORDER BY version DESC LIMIT 1",
+        (goal_id, ref),
+    ).fetchone()
+    return clean_item(row[0]) if row else None
+
+
 def set_tracked(conn: psycopg.Connection, goal_id: str, version: int, tracked: bool) -> None:
     """Notes where an approval put the plan's new tasks: the goal's tracker, or the meta-harness alone."""
     with conn.transaction():
@@ -1282,20 +1294,145 @@ def plan_issues(conn: psycopg.Connection, goal_id: str) -> list[dict[str, Any]]:
     return list(row[0] or []) if row else []
 
 
-def _runs(conn: psycopg.Connection, goal_id: str) -> list[tuple[datetime, str, set[str]]]:
-    """Each version of the goal's plan, oldest first: when it was saved, the planning run it comes from, and the
-    issues it decided on or created. An edit of a version, a person's or the planner's, comes from the run that wrote
-    the version before it. "" for a plan no run wrote (save_approved_empty)."""
+class Version(NamedTuple):
+    """One saved version of a goal's plan, as the questions about its planning runs read it: none of its tasks."""
+
+    number: int
+    saved_at: datetime
+    # The planning run that wrote it, "" for an edit and for a plan no run wrote (save_approved_empty).
+    task_id: str
+    # The planning run it comes from: an edit, a person's or the planner's, comes from the run that wrote the version
+    # before it. "" for a plan no run wrote.
+    run: str
+    # The issues it was made over, which its run was given, each with its title as it was then.
+    given: dict[str, str]
+    # The issues it decides on.
+    decided: frozenset[str]
+    # The issues an approval made of its tasks.
+    created: tuple[str, ...]
+    # Whether it was approved: an approval says where it put the new issues (set_tracked), whichever place that is.
+    approved: bool
+
+    @property
+    def refs(self) -> frozenset[str]:
+        """Every issue it names: those it was made over, decided on and created."""
+        return self.decided.union(self.given, self.created)
+
+
+def _versions(conn: psycopg.Connection, goal_id: str) -> list[Version]:
+    """Each version of the goal's plan, oldest first, in one read that leaves every task and decision out."""
     rows = conn.execute(
-        "SELECT created_at, task_id, source, jsonb_path_query_array(items, '$[*].ref'), "
-        "jsonb_path_query_array(issues, '$[*].ref'), created FROM planner.plan WHERE goal_id = %s ORDER BY version",
+        "SELECT version, created_at, task_id, source, "
+        "ARRAY(SELECT jsonb_build_array(i->>'ref', i->>'title') FROM jsonb_array_elements(issues) i), "
+        "jsonb_path_query_array(items, '$[*].ref'), created, tracked IS NOT NULL "
+        "FROM planner.plan WHERE goal_id = %s ORDER BY version",
         (goal_id,),
     ).fetchall()
-    found: list[tuple[datetime, str, set[str]]] = []
-    for at, task_id, source, items, issues, created in rows:
-        before = found[-1][1] if found and source not in (WATCHING, PULL_REQUEST) else ""
-        found.append((at, str(task_id or before), {*(items or []), *(issues or []), *(created or {}).values()}))
+    found: list[Version] = []
+    for number, at, task_id, source, issues, items, created, approved in rows:
+        before = found[-1].run if found and source not in (WATCHING, PULL_REQUEST) else ""
+        given = {str(ref): str(title or "") for ref, title in issues}
+        # A task the issue builder split names its last part twice (part_key).
+        made = tuple(dict.fromkeys(str(ref) for ref in created.values()))
+        run = str(task_id or before)
+        found.append(Version(number, at, str(task_id or ""), run, given, frozenset(items), made, approved))
     return found
+
+
+# What kind of run writes a plan. The review of a plan is a kinds.PLAN_REVIEW.
+PLAN_RUN = "plan"
+
+
+class Run(NamedTuple):
+    """One planning run of a goal: one that wrote a version of its plan, one that writes the next, or the review of a
+    version."""
+
+    task_id: str
+    # PLAN_RUN or kinds.PLAN_REVIEW.
+    kind: str
+    # The version it wrote, or reviewed. None while it writes.
+    version: int | None
+    # The issues it was given, each with its title then, and the issues an approval made of its plan. A review has
+    # those of the run whose plan it read.
+    given: dict[str, str]
+    created: tuple[str, ...]
+    # Every issue it planned (of_issue).
+    planned: frozenset[str]
+    # The run whose plan a review read. Its own id for any other run.
+    plan_of: str
+
+
+def _with_parts(refs: Collection[str], parts: dict[str, list[str]]) -> frozenset[str]:
+    """The issues and every part they were split into, through any split again. parts: store.parts_of_split."""
+    found: set[str] = set()
+    left = list(refs)
+    while left:
+        if (ref := left.pop()) not in found:
+            found.add(ref)
+            left += parts.get(ref, [])
+    return frozenset(found)
+
+
+def runs(conn: psycopg.Connection, goal_id: str) -> list[Run]:
+    """The goal's planning runs, oldest first, each followed by the reviews of its plan, from one read of the goal's
+    records, whatever the number of its issues (of_issue picks one issue's).
+
+    A run planned each issue it was given. It also planned each issue an approval made of its plan, or of a later
+    version that came from it with no approval between them: a run that carries on, resizes or revises a plan writes
+    the next version of the same plan. And it planned the parts any of those was split into.
+
+    A run that drafts a suggested fix is here once its fix is applied, which is when its version is saved. A review of
+    an edited version follows the run the edit comes from, and only the newest review of each version is on record."""
+    # It imports this module.
+    from meta_harness.planner import plan_review
+
+    # Read before the versions: a run that saves its plan meanwhile is then in both reads, and never in neither.
+    row = conn.execute("SELECT plan_task_id, plan_issues FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
+    versions = _versions(conn, goal_id)
+    reviews = plan_review.tasks_of(conn, goal_id)
+    parts = store.parts_of_split(conn, goal_id)
+
+    created: dict[str, list[str]] = {}
+    for version in versions:
+        created.setdefault(version.run, []).extend(version.created)
+    planned: dict[str, set[str]] = {}
+    later: set[str] = set()  # what this version and those after it became, back to the approval of this plan
+    for version in reversed(versions):
+        later = {*version.created} if version.approved else later.union(version.created)
+        planned.setdefault(version.run, set()).update(version.given if version.task_id else (), later)
+
+    found: list[Run] = []
+    wrote: dict[str, Run] = {}
+    for version in versions:
+        if run := version.task_id:
+            wrote[run] = Run(
+                run,
+                PLAN_RUN,
+                version.number,
+                version.given,
+                tuple(dict.fromkeys(created[run])),
+                _with_parts(planned[run], parts),
+                run,
+            )
+            found.append(wrote[run])
+        if version.number in reviews and version.run in wrote:
+            review = reviews[version.number]
+            found.append(wrote[version.run]._replace(task_id=review, kind=kinds.PLAN_REVIEW, version=version.number))
+    if row and row[0] and str(row[0]) not in wrote:
+        given = {str(issue["ref"]): str(issue.get("title") or "") for issue in row[1] or []}
+        found.append(Run(str(row[0]), PLAN_RUN, None, given, (), _with_parts(given, parts), str(row[0])))
+    return found
+
+
+def of_issue(found: list[Run], ref: str) -> list[Run]:
+    """Of a goal's planning runs (runs), those that planned the issue, oldest first."""
+    return [run for run in found if ref in run.planned]
+
+
+def runs_of(conn: psycopg.Connection, goal_id: str, ref: str) -> list[Run]:
+    """The goal's planning runs that planned one issue, oldest first, each followed by the reviews of its plan. For
+    many issues of a goal, read `runs` once and pick each one's with `of_issue`."""
+    return of_issue(runs(conn, goal_id), ref)
 
 
 def deciding(conn: psycopg.Connection, goal: dict[str, Any]) -> tuple[str, frozenset[str]]:
@@ -1303,8 +1440,8 @@ def deciding(conn: psycopg.Connection, goal: dict[str, Any]) -> tuple[str, froze
     writing a plan, else the one that wrote the newest. ("", none) when no run did."""
     if run := goal.get("plan_task_id"):
         return str(run), frozenset(str(issue["ref"]) for issue in plan_issues(conn, goal["id"]))
-    written = _runs(conn, goal["id"])
-    return (written[-1][1], frozenset(written[-1][2])) if written else ("", frozenset())
+    written = _versions(conn, goal["id"])
+    return (written[-1].run, written[-1].refs) if written else ("", frozenset())
 
 
 def planned_by(conn: psycopg.Connection, goal_id: str, links: list[dict[str, Any]]) -> dict[str, str]:
@@ -1312,10 +1449,10 @@ def planned_by(conn: psycopg.Connection, goal_id: str, links: list[dict[str, Any
     the issue and was saved before its approval decided on it (`planned_at`). An issue no plan decided on, and one
     whose plan no run wrote, are left out."""
     decided = {link["ref"]: datetime.fromisoformat(str(link["planned_at"])) for link in links if link.get("planned_at")}
-    written = _runs(conn, goal_id) if decided else []
+    written = _versions(conn, goal_id) if decided else []
     found = {}
     for ref, when in decided.items():
-        run = next((run for at, run, refs in reversed(written) if at <= when and ref in refs), "")
+        run = next((v.run for v in reversed(written) if v.saved_at <= when and ref in v.refs), "")
         if run:
             found[ref] = run
     return found
