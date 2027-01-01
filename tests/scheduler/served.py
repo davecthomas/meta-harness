@@ -60,17 +60,26 @@ class Waiting:
         return self._waits[name]
 
 
+def follows(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Has a service follow no event service, and hear only what the test hands it (hear). Returns the services that
+    started to follow."""
+    services: list[str] = []
+
+    async def turn() -> None:
+        return None
+
+    def start(service: str, *_: Any) -> list[asyncio.Task[Any]]:
+        services.append(service)
+        return [passes.every(passes.FOLLOWING, 3600, turn, everywhere=True, why="A test's own.")]
+
+    monkeypatch.setattr(following, "start", start)
+    return services
+
+
 @contextlib.asynccontextmanager
 async def serving(admission: Admission, monkeypatch: pytest.MonkeyPatch, **said: Any) -> AsyncGenerator[Waiting]:
     """Serves the scheduler while the block runs, and gives what its passes wait for."""
-
-    async def follows() -> None:
-        return None
-
-    def start(*_: Any) -> list[asyncio.Task[Any]]:
-        return [passes.every(passes.FOLLOWING, 3600, follows, everywhere=True, why="A test's own.")]
-
-    monkeypatch.setattr(following, "start", start)
+    follows(monkeypatch)
     waiting = Waiting(monkeypatch)
     app = create_app(admission, operator_keys={}, service_keys={"svc": "service"}, follow=True, **said)
     async with app.router.lifespan_context(app):

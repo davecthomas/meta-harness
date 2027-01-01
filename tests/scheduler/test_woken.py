@@ -7,16 +7,17 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from click.testing import CliRunner
 from fastapi.testclient import TestClient
 
-from meta_harness import db, outside, passes, work
+from meta_harness import cli, db, outside, passes, work
 from meta_harness.config import store as config_store
 from meta_harness.run_service import goal_grants
 from meta_harness.scheduler import drain, slots
 from meta_harness.scheduler.admission import Admission, set_draining
 from meta_harness.scheduler.service import create_app
 
-from .served import ADMISSION, Heard, hear, serving
+from .served import ADMISSION, Heard, Waiting, follows, hear, serving
 from .test_admission import Goals, Tasks, _admission, migrated, repo  # noqa: F401
 from .test_slots import nothing_recorded  # noqa: F401
 
@@ -34,6 +35,23 @@ def _counted(admission: Admission) -> list[Any]:
 
     admission.pass_once = pass_once  # type: ignore[method-assign]
     return found
+
+
+async def test_a_served_scheduler_follows_the_log_and_a_tests_own_runs_no_pass(repo, monkeypatch) -> None:  # noqa: F811
+    apps: list[Any] = []
+    admission, _ = _admission(Tasks(), events=Heard())
+    monkeypatch.setattr(cli, "_serve_logs", lambda name: None)
+    monkeypatch.setattr(cli, "_admission", lambda: admission)
+    monkeypatch.setattr(cli, "_run", lambda app, *args: apps.append(app))
+    followed, turns = follows(monkeypatch), _counted(admission)
+    served = CliRunner().invoke(cli.main, ["scheduler", "serve"])
+    assert served.exit_code == 0, served.output
+    for app, who in ((create_app(admission, operator_keys={}, service_keys={}), []), (apps[0], ["scheduler"])):
+        waiting = Waiting(monkeypatch)
+        async with app.router.lifespan_context(app):
+            if who:
+                await waiting.on(ADMISSION)
+        assert followed == who and len(turns) == len(who)
 
 
 async def test_with_nothing_queued_and_no_event_the_scheduler_runs_no_pass(repo, monkeypatch) -> None:  # noqa: F811
