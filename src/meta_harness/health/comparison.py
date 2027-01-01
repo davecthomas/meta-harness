@@ -1,6 +1,7 @@
 """Compare both Health readers on the same pass without changing live decisions."""
 
 from collections import Counter
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any
@@ -10,7 +11,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness.health import causes, decision_store, impact_feed, policy, presentation, rules
-from meta_harness.health.decisions import GENERATION, STALL, Record
+from meta_harness.health.decisions import GENERATION, Record
 from meta_harness.planner import actions
 from meta_harness.tasks import health_impact
 
@@ -309,16 +310,15 @@ def observe(
             observed.setdefault(identity, block)
     facts["blocks"] = observed if checked_at else None
     facts["overdue_rechecks"] = _overdue(inputs)
-    nearby = last if last and now - last[1] < STALL else None
     if (
-        nearby
-        and nearby[2] == complete
-        and nearby[3] == facts
-        and now.astimezone(UTC).date() == nearby[0].astimezone(UTC).date()
+        last
+        and last[2] == complete
+        and last[3] == facts
+        and now.astimezone(UTC).date() == last[0].astimezone(UTC).date()
     ):
         conn.execute(
             "UPDATE planner.health_comparison SET sampled_at=%s WHERE generation=%s AND started_at=%s",
-            (now, GENERATION, nearby[0]),
+            (now, GENERATION, last[0]),
         )
     else:
         conn.execute(
@@ -326,7 +326,7 @@ def observe(
             "VALUES (%s,%s,%s,%s,%s)",
             (GENERATION, now, now, complete, Jsonb(facts)),
         )
-    _follow(conn, inputs, current, blocks, now, bool(nearby and nearby[2] and complete))
+    _follow(conn, inputs, current, blocks, now, bool(last and last[2] and complete))
     if complete:
         for item in records:
             prior = previous.get(item.key)
@@ -370,6 +370,14 @@ def _day(daily: dict[date, dict], at: datetime) -> dict[str, Any]:
     )
 
 
+def _days(start: datetime, end: datetime) -> Iterator[tuple[datetime, datetime]]:
+    """A time in parts, one for each UTC day it touches."""
+    while (midnight := start.replace(hour=0, minute=0, second=0, microsecond=0) + DAY) < end:
+        yield start, midnight
+        start = midnight
+    yield start, end
+
+
 def _wait(day: dict[str, Any], facts: dict[str, Any], seconds: float) -> None:
     day["complete_seconds"] += seconds
     for side in ("current", "proposed"):
@@ -381,9 +389,10 @@ def _wait(day: dict[str, Any], facts: dict[str, Any], seconds: float) -> None:
 def report(conn: psycopg.Connection) -> dict[str, Any]:
     """Read the retained comparison. Daily attention is the last sample; waits are observed ask-seconds.
 
-    Count distinct requests and blockers per UTC day. Neither a stalled pass nor incomplete inputs
-    supply waiting time. Authority counts confirmed approvals only. Recovery covers scheduled
-    rechecks after a failure, not the separate deadlines for tracker retries and repair starts.
+    Count distinct requests and blockers per UTC day. A pass runs when something changed, so what it found
+    holds until the next one, on every day between them. Incomplete inputs supply no waiting time.
+    Authority counts confirmed approvals only. Recovery covers scheduled rechecks after a failure, not the
+    separate deadlines for tracker retries and repair starts.
     """
     with conn.cursor(row_factory=dict_row) as cur:
         spans = cur.execute(
@@ -405,37 +414,34 @@ def report(conn: psycopg.Connection) -> dict[str, Any]:
             if overdue is None:
                 overdue = set()
             overdue.update(facts["overdue_rechecks"].items())
-        day = _day(daily, start)
-        if span["complete"] and span["next_complete"] and span["following"] - end < STALL:
+        if span["complete"] and span["next_complete"]:
             end = span["following"]
-        midnight = start.replace(hour=0, minute=0, second=0, microsecond=0) + DAY
-        if end > midnight:
-            _wait(_day(daily, midnight), facts, (end - midnight).total_seconds())
-            end = midnight
-        _wait(day, facts, (end - start).total_seconds() if span["complete"] else 0)
-        if "current" in facts:
-            day["removed"].update(set(facts["current"]) - set(facts["proposed"]))
-        for side in ("current", "proposed"):
-            day[f"{side}_attention"] = facts.get(f"{side}_attention")
-            if side not in facts:
-                day["missing_mode"] = True
-                continue
-            asks = facts[side]
-            day.setdefault(side, set()).update(asks)
-            day.setdefault(f"{side}_duplicates", set()).update(k for k, n in Counter(asks).items() if n > 1)
-        for change in facts.get("differences", []):
-            if change not in day["differences"]:
-                day["differences"].append(change)
-        if facts["blocks"] is None:
-            day["missing_owner"] = True
-        else:
-            day["owner_observed"] = True
-        for identity, block in (facts["blocks"] or {}).items():
-            if not block["detected"]:
-                day["missed"].add(identity)
-            elif identity not in detected:
-                detected.add(identity)
-                day["detected_after_seconds"].append((start - datetime.fromisoformat(block["at"])).total_seconds())
+        for since, until in _days(start, end):
+            day = _day(daily, since)
+            _wait(day, facts, (until - since).total_seconds() if span["complete"] else 0)
+            if "current" in facts:
+                day["removed"].update(set(facts["current"]) - set(facts["proposed"]))
+            for side in ("current", "proposed"):
+                day[f"{side}_attention"] = facts.get(f"{side}_attention")
+                if side not in facts:
+                    day["missing_mode"] = True
+                    continue
+                asks = facts[side]
+                day.setdefault(side, set()).update(asks)
+                day.setdefault(f"{side}_duplicates", set()).update(k for k, n in Counter(asks).items() if n > 1)
+            for change in facts.get("differences", []):
+                if change not in day["differences"]:
+                    day["differences"].append(change)
+            if facts["blocks"] is None:
+                day["missing_owner"] = True
+            else:
+                day["owner_observed"] = True
+            for identity, block in (facts["blocks"] or {}).items():
+                if not block["detected"]:
+                    day["missed"].add(identity)
+                elif identity not in detected:
+                    detected.add(identity)
+                    day["detected_after_seconds"].append((start - datetime.fromisoformat(block["at"])).total_seconds())
     for day in daily.values():
         missed = day.pop("missed")
         day["missed_blockers"] = len(missed) if day.pop("owner_observed", False) else None

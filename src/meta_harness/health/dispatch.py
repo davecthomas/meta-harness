@@ -111,7 +111,7 @@ def _current(
         return MISSING, []
     records = decision_store.locked(conn, sorted({part[0] for part in parts}))
     at = now or datetime.now(UTC)
-    current = {item.key: item.current(at, generation.completed_at) for item in records}
+    current = {item.key: item.current(at) for item in records}
     if any(key not in current for key, *_ in parts):
         return MISSING, []
     # Retiring a queued attempt starts no work. Check every part before a replay hold can mask expiry.

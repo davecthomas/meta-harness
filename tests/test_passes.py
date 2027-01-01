@@ -31,12 +31,7 @@ NOT_MOVED: set[str] = set()
 # Take out a pass only once an event says each change it acts on.
 ON_A_TIMER = {
     "events/following.py: passes.FOLLOWING",
-    "health/service.py: health changes",
-    "health/service.py: health decisions",
     "health/service.py: health indicators",
-    "health/service.py: health release check",
-    "health/service.py: health reports",
-    "health/service.py: health task impact",
     "health/service.py: health traffic",
     "planner/service.py: cost harvest",
     "planner/service.py: label watch",

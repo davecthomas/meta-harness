@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import psycopg
 import pytest
@@ -13,6 +13,7 @@ from meta_harness.health import (
     decision_store,
     decisions,
     evidence,
+    feeds,
     policy,
     presentation,
     report_feed,
@@ -237,14 +238,30 @@ async def test_a_missing_permission_that_is_not_open_is_asked_about_once_each_ti
     assert apps.granted.await_count == 2 and setup_feed.until_asked_again() is None
 
 
+async def test_an_answer_that_changed_is_told_to_the_decisions_once(
+    conn: psycopg.Connection, clock: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "datetime", clock)
+    events = Mock(read=Mock(return_value={"events": [_event("worker", 1, NOW, "MH_WAIT")]}))
+    for _ in range(2):
+        await service._permissions(events, None)
+    told = call(feeds.CHANGED, {"feed": feeds.SETTINGS})
+    assert events.emit.call_args_list == [told]
+    # GitHub answered, and the event log could not be read in the same turn.
+    _decide(conn, "active")
+    events.read.side_effect = ConnectionError()
+    with pytest.raises(ConnectionError):
+        await service._permissions(events, SimpleNamespace(granted=AsyncMock(return_value={"acme": {}})))
+    assert events.emit.call_args_list == [told] * 2
+
+
 def test_the_permission_check_has_no_timer_and_waits_only_for_github(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service.passes, "every", Mock())
     listens = Mock()
     monkeypatch.setattr(service.passes, "on", listens)
     service.start(Mock(), Mock(), Mock())
     service.start(Mock(), Mock(), None)
-    with_app, without = listens.call_args_list
-    assert with_app.args[0] == without.args[0] == "health permissions"
+    with_app, without = [call for call in listens.call_args_list if call.args[0] == "health permissions"]
     assert set(with_app.kwargs["on"]) == {"config_changed", "settings_checked", "health_problem_changed"}
     assert with_app.kwargs["wait"] is setup_feed.until_asked_again and without.kwargs["wait"] is None
 

@@ -78,9 +78,9 @@ def _filings(conn: psycopg.Connection, records: dict[str, Record], now: datetime
 def _notices(conn: psycopg.Connection, records: dict[str, Record], now: datetime) -> Iterator[dict]:
     """Keep matching live notices, including a permission whose first reporter has changed."""
     source = decision_store.generation(conn)
-    active = delivery.active(conn, records, now, now, rollback=source.live == GENERATION)
+    active = delivery.active(conn, records, now, rollback=source.live == GENERATION)
     # Switching forward again cannot revive a receipt that already left the fallback's live list.
-    prior = delivery.active(conn, records, now, now, rollback=True) if source.rolled_back else None
+    prior = delivery.active(conn, records, now, rollback=True) if source.rolled_back else None
     after = (UUID(int=0), "", "")
     while page := conn.execute(
         "SELECT episode, action, peak, scoped_key, generation, occurred_at, suppressed_by "

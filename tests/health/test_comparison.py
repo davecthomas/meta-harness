@@ -159,16 +159,16 @@ def test_overdue_rechecks_count_failed_runs_not_missed_healthy_checks_or_samples
     assert "private" not in str(report)
 
 
-def test_replays_do_not_inflate_waits_and_a_stall_adds_no_time(trial: psycopg.Connection) -> None:
+def test_replays_do_not_inflate_waits_and_an_incomplete_pass_adds_no_time(trial: psycopg.Connection) -> None:
     comparison.observe(trial, FOUND, [ITEM], {}, NOW, True, mode="ask")
     comparison.observe(trial, FOUND, [ITEM], {}, NOW + MINUTE, True, mode="ask")
     comparison.observe(trial, EMPTY, [], {}, NOW + MINUTE, True, mode="off")
     comparison.observe(trial, FOUND, [ITEM], {}, NOW + 3 * MINUTE, True, mode="ask")
     comparison.observe(trial, EMPTY, [], {}, NOW + 4 * MINUTE, False, mode="off")
     report = comparison.report(trial)
-    assert len(report["audit"]) == 3
+    assert len(report["audit"]) == 2
     day = report["daily"][NOW.date()]
-    assert day["current_wait_seconds"] == day["proposed_wait_seconds"] == day["complete_seconds"] == 60
+    assert day["current_wait_seconds"] == day["proposed_wait_seconds"] == day["complete_seconds"] == 180
     assert day["current_asks"] == day["proposed_asks"] == 1
     assert day["differences"] == []
     assert day["missing_owner"] and day["missed_blockers"] is None
@@ -181,6 +181,15 @@ def test_split_observed_wait_at_utc_midnight(trial: psycopg.Connection) -> None:
     daily = comparison.report(trial)["daily"]
     assert daily[before.date()]["current_wait_seconds"] == 20
     assert daily[NOW.date()]["current_wait_seconds"] == 40
+
+
+def test_an_ask_counts_on_each_day_between_two_passes(trial: psycopg.Connection) -> None:
+    comparison.observe(trial, FOUND, [ITEM], {}, NOW + 12 * HOUR, True, mode="ask")
+    comparison.observe(trial, EMPTY, [], {}, NOW + 60 * HOUR, True, mode="off")
+    daily = comparison.report(trial)["daily"]
+    days = [daily[(NOW + n * 24 * HOUR).date()] for n in range(3)]
+    assert [day["current_asks"] for day in days] == [1, 1, 1]
+    assert [day["current_wait_seconds"] for day in days] == [12 * 3600, 24 * 3600, 12 * 3600]
 
 
 def test_one_permission_asks_once_after_grouping(trial: psycopg.Connection) -> None:
@@ -305,8 +314,11 @@ def test_impact_uses_the_owner_block_time_not_snapshot_time(
     assert comparison.report(trial)["returns"]["1h"] == {"complete": 1, "returned": count}
 
 
-@pytest.mark.parametrize(("after", "complete"), [(MINUTE, False), (2 * MINUTE, True)])
-def test_a_gap_permanently_censors_an_expiry(trial: psycopg.Connection, after: timedelta, complete: bool) -> None:
+@pytest.mark.parametrize(("complete", "counted"), [(False, 0), (True, 1)])
+def test_only_an_incomplete_pass_permanently_censors_an_expiry(
+    trial: psycopg.Connection, complete: bool, counted: int
+) -> None:
+    after = 30 * MINUTE
     comparison.observe(trial, EMPTY, [EXPIRED], {ITEM.key: ITEM}, NOW, True, mode="off")
     signal = service.Signal("planner", policy.SignalEvidence("defect", NOW + HOUR, NOW, NOW + 2 * HOUR))
     inputs = replace(EMPTY, signals={ITEM.key: signal})
@@ -315,7 +327,7 @@ def test_a_gap_permanently_censors_an_expiry(trial: psycopg.Connection, after: t
         "UPDATE planner.health_comparison SET sampled_at=%s WHERE started_at=%s", (NOW + HOUR - MINUTE, NOW + after)
     )
     comparison.observe(trial, inputs, [EXPIRED], {ITEM.key: EXPIRED}, NOW + HOUR, True, mode="off")
-    assert comparison.report(trial)["returns"]["1h"] == {"complete": 0, "returned": 0}
+    assert comparison.report(trial)["returns"]["1h"] == {"complete": counted, "returned": 0}
 
 
 def test_a_new_complete_suffix_cannot_cover_earlier_lost_reports(trial: psycopg.Connection) -> None:

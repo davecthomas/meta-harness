@@ -9,6 +9,7 @@ import psycopg
 import pytest
 
 from meta_harness import errors
+from meta_harness.events import following
 from meta_harness.health import (
     brief,
     decision_store,
@@ -86,7 +87,7 @@ def test_task_only_block_survives_in_preview_page_and_brief(
     assert actions.for_health(found, "off") == []
     assert brief.read(ready)["lines"][0]["service"] == impact_feed.SOURCE
     assert delivery.notices(ready, "pat", day_six) == []
-    clock.now.return_value += decisions.MINUTE
+    monkeypatch.setattr(following, "hears", lambda: False)
     assert brief.read(ready)["incomplete"]
     [stale] = [row for row in presentation.listed(ready, now=clock.now.return_value) if row.get("safety_only")]
     assert stale["freshness"] == "unknown" and stale["priority"] is None

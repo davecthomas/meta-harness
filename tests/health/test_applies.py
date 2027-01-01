@@ -8,7 +8,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from meta_harness.health import causes, checks, destination, rules, store
+from meta_harness.health import causes, checks, destination, feeds, rules, store
 from meta_harness.planner import actions
 
 from .test_store import NOW, Events, conn, migrated, problem  # noqa: F401
@@ -188,11 +188,14 @@ def test_an_outage_seen_61_minutes_ago_no_longer_applies_and_a_new_sighting_brin
 
     store.sweep(Now([problem(3, -1 / 60, "sig-old", path="src/a.py", **fields)]), now=later)
     assert events.sent == [
+        (feeds.CHANGED, {"feed": feeds.PROBLEMS}),
         (
             "health_problem_changed",
             {"signature": "sig-old", "state": rules.SEEN, "from": rules.SEEN, "reason": "it applies again"},
-        )
+        ),
     ]
+    store.sweep(Now([]), now=later)
+    assert len(events.sent) == 2, "a sweep that finds the same problems says nothing"
     back = _served(conn, later)["sig-old"]
     assert back["applies"] is True and "dismiss" in back["buttons"] and back["applies_reason"] == ""
 

@@ -303,6 +303,10 @@ def checks(monkeypatch):
     return recorded
 
 
+def _checked(events: Events) -> int:
+    return [name for name, _ in events.events].count("tracker_login_checked")
+
+
 async def test_the_check_keeps_what_each_tracker_says_and_reports_only_what_is_missing_as_a_grant(checks, caplog):
     events = Events()
     unchecked = Unchecked("the project OPS", TrackerError("Jira did not answer"))
@@ -330,9 +334,9 @@ async def test_the_check_keeps_what_each_tracker_says_and_reports_only_what_is_m
     assert problems.mark(not_checked) == "outside" and "OPS" in not_checked.getMessage()
 
     # Each console is told what it found, and told again only when that changes.
-    assert [name for name, _ in events.events] == ["tracker_login_checked"] * 2
+    assert _checked(events) == 2
     await accounts.check(Planner(jira=short, github=Login()), events)
-    assert len(events.events) == 2
+    assert _checked(events) == 2
     await accounts.check(Planner(jira=Login(Account("acc-1", "Dave Thomas")), github=Login()), events)
     assert events.events[-1] == (
         "tracker_login_checked",

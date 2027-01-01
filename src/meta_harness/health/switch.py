@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from pydantic_core import to_json
 
 from meta_harness import errors
+from meta_harness.events import following
 from meta_harness.health import (
     cutoffs,
     decision_store,
@@ -24,7 +25,7 @@ from meta_harness.health import (
     settings,
     store,
 )
-from meta_harness.health.decisions import GENERATION, STALL, Record
+from meta_harness.health.decisions import GENERATION, Record
 
 
 @dataclass(frozen=True)
@@ -51,9 +52,9 @@ def _candidate(
     refusal = ""
     if rollback and not generation.can_roll_back(now):
         refusal = "You can switch back only during the first seven days."
-    elif not end or not now - STALL < end <= now or not generation.delivery_ok:
+    elif not end or end > now or not following.hears():
         refusal = "Wait for System health to finish a check and confirm that events are arriving."
-    elif generation.live not in ("legacy", GENERATION) or not service.covered(inputs, evaluated, now):
+    elif generation.live not in ("legacy", GENERATION) or not service.covered(inputs, evaluated):
         refusal = "Some reports are missing or out of date. Check System health before switching."
     sources = {
         "problems": list(problem_inventory.inventory(conn, records, rows, visible, mode, now=now, rollback=rollback)),

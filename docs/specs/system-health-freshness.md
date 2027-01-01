@@ -28,7 +28,7 @@ Validate the rules against the edge's own measurements before switching. Use syn
 
 ## One decision service
 
-`src/meta_harness/health/` owns the decision. Move the health sweep out of the planner's goal turn into its own `passes.every`.
+`src/meta_harness/health/` owns the decision. Move the health sweep out of the planner's goal turn into its own pass (`passes.on`).
 Use the existing database, service clients and pass scheduler. Observations reach the planner through the event service.
 Only the planner turns observations into problems. A producer never tells an operator to file a System Health issue.
 
@@ -37,10 +37,14 @@ Only the planner turns observations into problems. A producer never tells an ope
   The function reads no clock, database, environment, model or network. Live decisions, replay and the existing priority preview call it.
 - `health/service.py` gathers facts, runs the policy, groups related decisions and commits the result.
   It reassesses on new evidence, operator choices, config changes, policy releases, repair changes and elapsed deadlines.
-  Check due decisions at least once a minute even when no events arrive. Never wait on goals, trackers or models in that pass.
-  Run remote checks separately. Give each decision a validity deadline: the next rule boundary or coverage deadline, whichever comes first.
+  Run remote checks separately, as feeds. A feed that stores new evidence records one event, `health_evidence_changed`, which starts the pass.
+  A feed that read what it already had records nothing. Never wait on goals, trackers or models in the pass.
+  A decision stands until its evidence changes or time alone can change it. Time alone counts at the next rule boundary,
+  at the end of a dismissal and when a check is late.
+  Store the earliest of these times with each pass and run the pass again then.
 - `health/store.py` owns persistence. Save the decision, evidence position and pending change notification in one transaction.
-  Serialize updates per key. Retry notification delivery with a stable event ID. Replaying the same input produces no second action.
+  Serialize updates per key. Send the queued notifications at the end of each pass, and run the pass again after a failed send.
+  Use a stable event ID for each. Replaying the same input produces no second action.
 - Producers may measure, batch and retry. Owners of tasks, settings, deployments and outages supply facts.
   They keep their operational duties. For example, `outside.py` still tells the scheduler when to wait.
   Only the health service decides whether that outage needs a System Health card.
@@ -106,7 +110,7 @@ Deduplicate by task, attempt and failure ID. A task contributes at most once to 
   Record a waiting task even when it has no `tasks.stop`. A budget hold, review request or person-initiated cancellation is not a Muxxy block.
   Release the link when work resumes, ends by choice, succeeds or changes cause. Cover retries and restarts outside `set_status` too.
 - The task service publishes a versioned change and provides a batched current read through `clients.tasks()`.
-  The planner reconciles by revision on each health pass. A first confirmed block opens High even if the log arrives later.
+  The planner reads it again on each change and reconciles by revision. A first confirmed block opens High even if the log arrives later.
   A late report cannot restore a released block. If a confirmed Muxxy block lacks a link, show one high problem for that task.
   Include waiting tasks without a stop record. Read current blocks independently of the link table so missing links remain visible.
   Have the task service reconcile it by operation ID. Keep it visible until linked or released. Never guess a fix.
@@ -139,7 +143,8 @@ Reset priority, episode counts, assessment and pending actions. Retain rolling t
 History alone cannot start an episode. Preserve active impact, safety holds and repair history across episodes.
 
 **Unknown** means Muxxy cannot tell.
-For the services' logs, coverage reaches as far as the planner has read the event log. A failed read, or a last read over five minutes old, breaks it.
+For the services' logs, coverage reaches as far as the planner has read the event log. Each report starts the reader.
+So coverage is complete while the last read worked and the planner hears the event stream, however long ago that read was.
 A service that reported no problem had none, and systemd restarts a service that stopped working.
 For scheduled checks, use the next expected run plus its declared timeout. The first miss means Unknown.
 Two consecutive misses raise the monitoring problem to high. Persist the last run and failure streak beyond raw retention.
@@ -148,13 +153,15 @@ Keep the last known status visible under Unknown. Never report a clean system wh
 Pause quiet timers, expiry, verification and new automation for affected decisions. Replay missing intervals on recovery.
 If data was lost, require a new complete observation window or a direct check. Do not count the gap as healthy time.
 The monitoring problem uses the pass and cursor status directly. It requires no event from the failed source.
-On every read and command the same service checks the decision deadline and the last successful health pass.
-Reevaluate overdue decisions or return Unknown and deny new work. If the pass stalls for two minutes, report that failure on reads.
+On every read and command the same service checks the decision deadline and whether the planner hears the event stream.
+Once the deadline has passed, or while the stream is not heard, return Unknown and deny new work. The age of the last pass says nothing:
+a pass that did not run had nothing to do, and systemd restarts a planner that stopped.
 Cap Health and Needs caches at the earlier of their decision deadline and one minute.
-The console reads these on an event, never on a timer: every read works a late pass out from the clock,
+The console reads these on an event, never on a timer: every read works an overdue decision out from the clock,
 and Cloud Monitoring emails a sysadmin. Show a failed read as stale, never as a current all-clear.
 The planner records pass completion, whether it hears the event stream and reader progress outside the event stream.
-Publish these health indicators to Cloud Monitoring every minute. Alert on missing reports, a stalled pass or failed event delivery.
+Publish these health indicators to Cloud Monitoring every minute. Alert on missing reports, a late pass or failed event delivery.
+A pass is late while a turn does not end, or once two turns in a row failed. A pass with nothing to do is not late.
 Configure the sysadmin destination through the platform stack. Test delivery without the planner or event service before switching.
 The monitor never classifies individual problems.
 
@@ -249,7 +256,7 @@ Count across quiet expirations and successful runs. Only a verified fix clears t
   Start one investigation per scoped pattern. First check recent changes, related work and the evidence for the affected operation.
   This rule alone never authorizes automatic filing, reopening or dispatch. Evaluate those permissions without this rule or its priority.
 - Keep the investigation until a person decides, a fix passes verification or fewer than three qualifying days remain in the last seven.
-  Count only evidence still inside the week. A stalled source follows the Unknown rule. Reassess after the missing intervals arrive.
+  Count only evidence still inside the week. A source with missing coverage follows the Unknown rule. Reassess after the missing intervals arrive.
   Keep the same investigation across quiet periods. A repeat neither cancels a timed dismissal nor sends another notification.
   An unresolved decision from 2 a.m. must still be there at 9 a.m. Recompute the remaining rules when the investigation ends.
   Missing weekly history never stops the short tests from detecting a problem.
@@ -437,7 +444,7 @@ An operator sees the result in plain language, for example: "The task list is sl
   Health, Needs you and Inbox use the same server decision. Remove stale badges and actions. Keep repair history accessible.
 
 Register new event versions beside old ones. Publish changes to `health` and `needs` when a decision changes,
-including timer-only transitions. A raw observation never triggers a notification by itself.
+including a change that time alone brings. A raw observation never triggers a notification by itself.
 Use the console's shared reads and actions. A cached tab must update without a reload.
 
 Keep raw evidence for seven days and compact episode history for 30 days after expiry.
@@ -573,7 +580,8 @@ Cover exact boundaries and both sides, including:
   A passing setup check leaves the matching task block visible. Recheck priority, asks and notification counts after each change.
   Deliver the block before the log, lose a change event and retry a stale status after restart. Reconcile without reviving the block.
   A confirmed block with no link still reaches a person, with or without a stop record. A budget wait never counts.
-- Stop the sweep and the event stream separately. Confirm independent alerts, stale displays and refusal of overdue actions.
+- Make the health pass fail and stop the event stream, each alone. Confirm the alerts, the Unknown statuses and that no overdue action starts.
+  Let the pass go without an event for a day. Confirm that it does not run, that its decisions stand and that no alert goes out.
 - Deploy hourly with overlapping restart windows. A fix passes after 24 covered hours even without a full day between deploys.
   One slow read among thousands does not delay verification. A sustained slowdown resets it. An idle route waits for traffic.
   A Tuesday deploy cannot verify a Monday job on Wednesday. A log-only fix passes after a quiet day. An unavailable test cannot.
@@ -585,7 +593,7 @@ Cover exact boundaries and both sides, including:
 - Offline replay and live evaluation at the same instant give identical decisions. Test a default change and rollback.
   Verify that the existing priority preview and saved `high.*` overrides still work. Preserve all existing settings on save and restore.
   Check that no sysadmin control exposes or overrides the new defaults.
-  Verify timer-only updates in every view, history retention and an expired member beside an active member of the same cause.
+  Verify in every view a change that time alone brings, history retention and an expired member beside an active member of the same cause.
 - Seed old alerts, a duplicate summary, a live setup fault, an unresolved repair, a permanent dismissal and unrelated Inbox entries.
   Interrupt cleanup, resume twice and rebuild caches. Introduce a new block and a user choice between preview and switch.
   Verify the exact surviving actions and history for two operators, then roll back without losing either change.

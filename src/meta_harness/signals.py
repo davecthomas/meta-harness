@@ -299,6 +299,7 @@ ROWS = (
     Row(
         "Muxxy logs an error or a warning",
         ("service_problem",),
+        {"health reports": "reads the log, then reads it again once the newest events have settled"},
         also="System health keeps it as a problem at its next look",
         owes="Every sysadmin when the problem needs a decision",
     ),
@@ -306,7 +307,15 @@ ROWS = (
     Row(
         "A deploy starts or ends",
         ("deploy_window",),
-        {"health release check": "confirms which fixes the release still contains"},
+        also="System health keeps the deploy at its next look",
+    ),
+    Row(
+        "What System health knows changes",
+        ("health_evidence_changed",),
+        {
+            "health decisions": "reassesses the next step, and looks again when a time it waits for comes",
+            "health release check": "confirms which fixes a new release still contains",
+        },
     ),
     Row(
         "A problem changes or its code check finishes",

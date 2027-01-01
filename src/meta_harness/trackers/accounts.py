@@ -102,7 +102,7 @@ async def check(trackers: Any, events: Any = None) -> None:
         try:
             # A tracker that uses the goal's access has no sign-in to test. Its empty answer proves nothing.
             if spec.credentials:
-                async with sign_in.observe(from_start=True) as outcome:
+                async with sign_in.observe(events, from_start=True) as outcome:
                     found: Login = await adapter.login()
                     outcome.passed = not (found.missing or found.unchecked)
             else:

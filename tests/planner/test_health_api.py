@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import ai, db, errors, kept
+from meta_harness.events import following
 from meta_harness.health import decision_store, decisions, filing, policy, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.health.settings import Settings
@@ -87,7 +88,9 @@ def _moves(events: Events) -> list[dict]:
 
 
 @pytest.fixture
-def comparison(client: TestClient) -> Iterator[TestClient]:
+def comparison(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    # No test starts the event stream. While the planner does not hear it, every decision reads Unknown.
+    monkeypatch.setattr(following, "hears", lambda: True)
     now = datetime.now(UTC)
     answer = policy.Decision(1, "active", "block", now, "high")
     record = decisions.result(
@@ -186,14 +189,16 @@ def test_a_scoped_choice_cannot_follow_a_legacy_alias(comparison: TestClient) ->
         assert store._row(conn, "replacement")["kind_chosen"] is None
 
 
-def test_an_empty_brief_reports_missing_coverage_without_naming_a_problem(comparison: TestClient) -> None:
+def test_an_empty_brief_reports_missing_coverage_without_naming_a_problem(
+    comparison: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     url = "/v1/sysadmin/health-brief"
     user = _as("pat@example.com", "user")
     with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "UPDATE planner.health_generation SET completed_at=now()-interval '2 minutes', complete_since=now()"
-        )
-        assert comparison.get(url, headers=user).json() == {"lines": [], "incomplete": True}
+        conn.execute("UPDATE planner.health_generation SET completed_at=now(), complete_since=now()")
+        with monkeypatch.context() as unheard:
+            unheard.setattr(following, "hears", lambda: False)
+            assert comparison.get(url, headers=user).json() == {"lines": [], "incomplete": True}
         conn.execute("TRUNCATE planner.health_decision")
         conn.execute("UPDATE planner.health_generation SET completed_at=now(), complete_since=NULL")
         assert comparison.get(url, headers=user).json() == {"lines": [], "incomplete": True}
@@ -201,10 +206,11 @@ def test_an_empty_brief_reports_missing_coverage_without_naming_a_problem(compar
         assert comparison.get(url, headers=user).json() == {"lines": [], "incomplete": False}
 
 
-def test_a_stalled_pass_removes_actions_even_without_an_event(comparison: TestClient) -> None:
+def test_an_event_stream_the_planner_does_not_hear_removes_actions(
+    comparison: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     [before] = comparison.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
-    with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.health_generation SET completed_at=now()-interval '2 minutes'")
+    monkeypatch.setattr(following, "hears", lambda: False)
     cards = comparison.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
     assert [p["freshness"] for p in cards] == ["unknown", "unknown"]
     after = next(p for p in cards if p["signature"] == "sig-err")

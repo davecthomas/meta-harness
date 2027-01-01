@@ -9,10 +9,11 @@ import psycopg
 import pytest
 
 from meta_harness import migrations, passes, problems
-from meta_harness.events import problem
+from meta_harness.events import following, problem
 from meta_harness.health import (
     event_checks,
     evidence,
+    feeds,
     policy,
     reading,
     report_feed as feed,
@@ -34,13 +35,19 @@ def fresh(conn: psycopg.Connection) -> None:
     migrations.apply(conn)
     conn.execute("TRUNCATE planner.health_report, planner.health_deploy")
     conn.execute(
-        "UPDATE planner.health_report_reader SET position = 0, revisit = 0, checked_at = NULL, caught_up = false"
+        "UPDATE planner.health_report_reader SET position = 0, revisit = 0, checked_at = NULL, caught_up = false, "
+        "left_at = NULL"
     )
 
 
 class Events:
     def __init__(self, *rows: dict[str, Any]) -> None:
         self.rows = list(rows)
+        self.told: list[dict[str, Any]] = []
+
+    def emit(self, kind: str, payload: dict[str, Any]) -> None:
+        assert kind == feeds.CHANGED
+        self.told.append(payload)
 
     def read(self, after: int, limit: int, *, event_type: str, since: str) -> dict[str, Any]:
         assert event_type == problem.EVENT
@@ -76,14 +83,17 @@ def report(position: int, at: datetime = END, source: str = "planner", **fields:
     }
 
 
-async def test_quiet_services_are_covered_by_the_read_alone_until_it_is_too_old(
+class Clock(datetime):
+    at = NOW
+
+    @classmethod
+    def now(cls, tz: Any = None) -> datetime:
+        return cls.at
+
+
+async def test_quiet_services_are_covered_by_the_last_read_while_the_event_stream_is_heard(
     conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz: Any = None) -> datetime:
-            return NOW
-
     assert not any(span.complete for span in feed.coverage(conn, NOW).values()), "nothing is read yet"
     monkeypatch.setattr(feed, "datetime", Clock)
     await feed.collect(Events())
@@ -93,9 +103,40 @@ async def test_quiet_services_are_covered_by_the_read_alone_until_it_is_too_old(
     # A service may hold a record for a minute, and the newest minute of the log has not settled.
     assert span.complete and span.end == NOW - 2 * MINUTE and span.since == span.end - store.WEEK
     assert span.checked_at == NOW
-    assert feed.coverage(conn, NOW + feed.LAG - timedelta.resolution)["worker"].complete
-    assert not feed.coverage(conn, NOW + feed.LAG)["worker"].complete
+    later = feed.coverage(conn, NOW + rules.DAY)["worker"]
+    assert later.complete and later.end == span.end + rules.DAY, "no report woke the reader, so there was no problem"
+    monkeypatch.setattr(following, "hears", lambda: False)
+    unheard = feed.coverage(conn, NOW + rules.DAY)["worker"]
+    assert not unheard.complete and unheard.end == span.end
     assert feed.reports(conn, NOW) == []
+
+
+def test_the_reader_looks_again_once_the_event_it_left_has_settled(
+    conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(feed, "datetime", Clock)
+    monkeypatch.setattr(Clock, "at", NOW)
+    new = {**report(1, NOW - 20 * timedelta(seconds=1)), "time_utc": (NOW - 10 * timedelta(seconds=1)).isoformat()}
+    events = Events(new)
+    feed._collect(events, NOW)
+    assert feed.reports(conn, NOW) == [] and feed.until_settled() == 50
+    # Nothing says what the event it left holds, so what is read stops before it.
+    assert feed.coverage(conn, NOW + rules.DAY)["planner"].end == NOW - 10 * timedelta(seconds=1) - MINUTE
+    Clock.at = NOW + 50 * timedelta(seconds=1)
+    assert feed.until_settled() == 0
+    feed._collect(events, Clock.at)
+    assert len(feed.reports(conn, Clock.at)) == 1 and feed.until_settled() is None
+
+
+def test_a_read_says_that_the_evidence_changed_only_when_it_did(conn: psycopg.Connection) -> None:
+    events = Events(report(1))
+    feed._collect(events, NOW)
+    assert events.told == [{"feed": feeds.REPORTS}]
+    feed._collect(events, NOW + MINUTE)
+    assert len(events.told) == 1, "the same report was read again"
+    events.rows.append(report(2))
+    feed._collect(events, NOW + 2 * MINUTE)
+    assert len(events.told) == 2
 
 
 def test_a_report_that_commits_late_at_a_lower_position_is_still_read(conn: psycopg.Connection) -> None:
@@ -124,31 +165,28 @@ def test_an_event_that_is_no_report_this_version_knows_counts_as_none(
 
 
 def test_a_failed_read_revokes_coverage_until_the_next_complete_read(conn: psycopg.Connection) -> None:
-    class Down:
-        def read(self, *args: Any, **kwargs: Any) -> None:
+    class Down(Events):
+        def read(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
             raise ConnectionError
 
-    events = Events()
+    events, down = Events(), Down()
     feed._collect(events, NOW)
-    with pytest.raises(ConnectionError):
-        feed._collect(Down(), NOW)
-    assert not feed.coverage(conn, NOW)["planner"].complete
+    for _ in range(2):
+        with pytest.raises(ConnectionError):
+            feed._collect(down, NOW)
+        assert not feed.coverage(conn, NOW)["planner"].complete
+    assert down.told == [{"feed": feeds.REPORTS}], "the decisions hear of the first failure"
+    assert feed.until_settled() is None, "the pass tries a failed turn again by itself"
     feed._collect(events, NOW)
     assert feed.coverage(conn, NOW)["planner"].complete
+    assert len(events.told) == 2
 
 
-def test_a_full_page_proves_nothing_until_the_reader_catches_up(
-    conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_one_read_goes_on_to_the_end_of_the_log(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(store, "PAGE", 1)
-    monkeypatch.setattr(store, "PAGES", 1)
-    events = Events(report(1), report(2))
-    feed._collect(events, NOW)
-    assert not feed.coverage(conn, NOW)["planner"].complete
-    feed._collect(events, NOW)
-    feed._collect(events, NOW)
+    feed._collect(Events(report(1), report(2), report(3)), NOW)
     assert feed.coverage(conn, NOW)["planner"].complete
-    assert len(feed.reports(conn, NOW)) == 2
+    assert len(feed.reports(conn, NOW)) == 3
 
 
 def test_pages_from_a_failed_read_do_not_advance_the_snapshot(
@@ -216,7 +254,7 @@ async def test_two_turns_open_a_defect_but_duplicate_lines_in_one_turn_count_onc
     feed._collect(events, NOW)
     first, duplicate, second = feed.reports(conn, NOW)
     assert first.operation and first.operation == duplicate.operation != second.operation
-    coverage = {source: feed.Coverage(START, END, NOW + MINUTE, True)}
+    coverage = {source: feed.Coverage(START, END, True)}
     signals = evidence._reports([first, duplicate, second], coverage, {}, (), NOW, {}, {})
     facts = signals[first.key].evidence
     assert len(policy._history(facts)) == 2

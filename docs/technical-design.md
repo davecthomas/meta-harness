@@ -5934,7 +5934,8 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   can miss records and proves nothing about coverage.
   A service with no problem sends nothing and runs no timer. System health reads that as no problem, since
   [systemd restarts a service that stopped working](#the-watchdog). So what it knows of a service reaches as far as
-  the planner has read the event log (`report_feed.coverage`). It is unknown only when the planner could not read the log.
+  the planner has read the event log (`report_feed.coverage`). It is unknown only when the planner could not read the
+  log or does not hear the event stream, since then it may have missed a report.
   The reporter leaves out the event client's own lines, since a client that cannot send cannot
   report that. Admins see any settings using fallbacks in `GET /v1/needs`, and the problems on the Health page.
 - **Error kinds** (`errors.py`): every error class derives from a kind, by who can fix it. `YoursToFix` (the person
@@ -5979,8 +5980,9 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   On a lost reply it checks for the same block at the expected revision before accepting the write.
 
   **[Freshness checks](specs/system-health-freshness.md#test-the-decisions-alongside-production).**
-  The planner runs `health/service.py` every 30 seconds. Separate passes collect reports, task blocks,
-  permissions and request times. `health/evidence.py` joins those records with check results and deploy windows.
+  Separate passes of the planner collect the evidence: reports, task blocks, releases, permissions and request times.
+  One more pass, `health decisions` (`health/service.py`), decides each problem's state from what they stored.
+  `health/evidence.py` joins those records with check results and deploy windows.
   `health/policy.py` decides whether each problem is active, worth watching, expired or unknown.
   `health/decisions.py` chooses the next step and who can take it. A high priority alone never asks a person.
   `health/decision_store.py` saves each decision and records changes in the same transaction.
@@ -5990,7 +5992,28 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   Under the new policy, `health/presentation.py` supplies the same decisions to Health, Needs you and goal pages.
   `health/selection.py` checks the whole selection before a command. `health/authorization.py` checks each
   tracker step. `health/dispatch.py` checks the task and attempt again before a repair starts.
-  `health/delivery.py` retries changes under the original event ID and gives each recipient a stable notice ID.
+  `health/delivery.py` sends the changes at the end of each decisions turn. A failed send runs the pass again, under
+  the original event ID. Each recipient gets a stable notice ID.
+
+  **When these passes run.** A feed that stored something new records `health_evidence_changed`, with the feed's name
+  (`health/feeds.py`). It stores first and then records the event, which wakes the decisions. A feed that read what it
+  already had records nothing.
+
+  - **Time alone:** a problem stays quiet long enough, a dismissal ends, a check is late. Each decisions turn works
+    out the earliest such time and keeps it (`health_generation.next_at`), and the pass looks again then. To find
+    when a problem has been quiet long enough, `service.aged` asks the decision rules what they say later.
+  - **How long a decision stands:** until its evidence changes or its own deadline comes. It reads as Unknown after that
+    deadline, until the next turn. Every decision reads as Unknown while the planner does not hear the event stream
+    (`Record.current`), and then no command may act on it.
+  - **The newest reports:** the reader leaves an event until it is a minute old, and looks again at that time
+    (`health_report_reader.left_at`).
+  - **Releases:** the release check looks when the sweep stored a deploy or a fix reached production. It asks the code
+    host once whether a release contains a fix, since that answer never changes.
+  - **What still has a timer:** `health traffic` reads the request times each minute, since Cloud Run sends Muxxy no
+    event. `health indicators` sends the gauges to Cloud Monitoring each minute, so their silence shows that the planner
+    stopped.
+  - **A late pass:** the gauges count the decisions as late while a turn does not end, or once two turns in a row
+    failed. A pass with nothing to do is not late.
 
   **Review and switch.** A signed-in sysadmin previews the change with `GET /v1/sysadmin/health-switch`.
   This read-only preview lists problems, repairs and

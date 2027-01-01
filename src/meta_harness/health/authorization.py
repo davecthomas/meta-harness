@@ -160,7 +160,7 @@ class Permit:
         if not found or found[0].selection() != self.record.selection() or found[0].revision != self.record.revision:
             raise Stale()
         now = datetime.now(UTC)
-        current = found[0].current(now, generation.completed_at)
+        current = found[0].current(now)
         if not self.manual and not self.finishing and not replay_guard.fresh(current, generation):
             raise Stale()
         if current.ambiguous or not decision_store.covers_signatures(conn, [current.signature], [current.key]):

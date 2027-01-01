@@ -7,7 +7,7 @@ from uuid import UUID
 
 import psycopg
 
-from meta_harness import db
+from meta_harness import db, errors, passes
 from meta_harness.events.client import new_event, stable_event_id
 from meta_harness.health import decision_store, policy, rules
 from meta_harness.health.decisions import GENERATION, Record
@@ -46,14 +46,11 @@ def active(
     conn: psycopg.Connection,
     records: dict[str, Record],
     now: datetime,
-    completed_at: datetime | None,
     *,
     rollback: bool,
 ) -> dict[tuple[UUID, str, str], Record]:
     """Match receipts to the decisions that still apply, even after a group changes leaders."""
-    current = {
-        identity: record for record in records.values() for identity in alerts(record.current(now, completed_at))
-    }
+    current = {identity: record for record in records.values() for identity in alerts(record.current(now))}
     if not rollback:
         return current
     # A parallel permission request isn't a legacy ask. Keep an existing repair receipt
@@ -84,10 +81,48 @@ def historical(conn: psycopg.Connection, positions: list[int]) -> set[int]:
     return {position for (position,) in rows}
 
 
+class NotKept(errors.OutsideError):
+    """The event service answered, and did not say that it kept every event."""
+
+
 def publish(events: Any) -> None:
-    """Append outside the transaction. An acknowledgement covers exactly the submitted revisions."""
+    """Send every change the decisions queued. Append outside the transaction. An acknowledgement covers exactly the
+    submitted revisions.
+
+    Raises:
+        NotKept, remote.Unreachable, remote.Refused: The changes stay queued, and the pass tries again.
+    """
+    while rows := _queued():
+        batch = [
+            new_event(
+                "health_problem_changed",
+                "planner",
+                {"signature": signature or f"health-{episode}", "from": "", "state": status, "reason": reason},
+                event_id=stable_event_id("health-decision", GENERATION, key, episode, revision),
+            )
+            for key, episode, revision, status, reason, signature in rows
+        ]
+        for event in batch:
+            # The decisions hear this type too. The pass must know its own, or it could wake itself without end.
+            passes.recorded(event)
+        positions = events.append(batch)
+        if len(positions) != len(batch):
+            raise NotKept(
+                f"The event service kept {len(positions)} of {len(batch)} changes of System health.",
+                "Muxxy sends them again by itself. If this goes on, read the event service's log.",
+            )
+        with db.session() as conn, conn.cursor() as cur:
+            cur.executemany(
+                "UPDATE planner.health_transition SET pending=false WHERE generation=%s AND scoped_key=%s "
+                "AND episode=%s AND revision=%s",
+                [(GENERATION, key, episode, revision) for key, episode, revision, *_ in rows],
+            )
+
+
+def _queued() -> list[tuple[Any, ...]]:
+    """The oldest changes that were not sent yet."""
     with db.session() as conn:
-        rows = conn.execute(
+        return conn.execute(
             "SELECT t.scoped_key, t.episode, t.revision, t.status, t.reason, d.record->>'signature' "
             "FROM planner.health_transition t JOIN planner.health_generation g ON "
             "(g.live = t.generation OR (g.live = 'legacy' AND g.run_id IS NOT NULL)) "
@@ -95,26 +130,6 @@ def publish(events: Any) -> None:
             "WHERE t.generation = %s AND t.pending ORDER BY t.occurred_at, t.scoped_key LIMIT 100",
             (GENERATION,),
         ).fetchall()
-    if not rows:
-        return
-    batch = [
-        new_event(
-            "health_problem_changed",
-            "planner",
-            {"signature": signature or f"health-{episode}", "from": "", "state": status, "reason": reason},
-            event_id=stable_event_id("health-decision", GENERATION, key, episode, revision),
-        )
-        for key, episode, revision, status, reason, signature in rows
-    ]
-    positions = events.append(batch)
-    if len(positions) != len(batch):
-        return
-    with db.session() as conn, conn.cursor() as cur:
-        cur.executemany(
-            "UPDATE planner.health_transition SET pending=false WHERE generation=%s AND scoped_key=%s "
-            "AND episode=%s AND revision=%s",
-            [(GENERATION, key, episode, revision) for key, episode, revision, *_ in rows],
-        )
 
 
 def notices(conn: psycopg.Connection, who: str, now: datetime) -> list[dict[str, Any]]:
@@ -130,7 +145,7 @@ def notices(conn: psycopg.Connection, who: str, now: datetime) -> list[dict[str,
     ).fetchall()
     if not rows:
         return []
-    current = active(conn, decision_store.load(conn), now, generation.completed_at, rollback=generation.rolled_back)
+    current = active(conn, decision_store.load(conn), now, rollback=generation.rolled_back)
     items = []
     for episode, action, peak, at in rows:
         item = current.get((episode, action, peak))
