@@ -7,6 +7,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { changed } from "../../data";
 import { TaskPage } from "./TaskPage";
+import { building, buildTask, ev, failing, issueLanes, laneRun, openIssue, planning, runTask, type World } from "./testIssue";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -317,4 +318,104 @@ test("a job with no log on an earlier commit lands on the Checks tab at that com
   await screen.findByTestId("check-scan");
   expect(screen.getByTestId("checks-summary").textContent).toContain("pull request #9's earlier commit, c1");
   expect(new Set(asked)).toEqual(new Set(["/v1/pulls/t/checks?sha=c1"]));
+});
+
+// An issue's page: its planning runs and its build, whichever of them the address names.
+const spoken = (kinds: ("plan" | "task")[], task: string | null = null) => act(async () => { await changed({ kinds, task, goal: "g" }); });
+const title = () => screen.findByRole("heading", { level: 1 });
+const badge = () => screen.getByTestId("page-status").textContent;
+const planned = (): World => ({ tasks: { p: runTask("running") }, lanes: issueLanes([laneRun("p", 0, null)]), events: planning().slice(0, 4), issue: { shown: "planning" } });
+
+test("a planning run that ends leaves the issue's badge, its title and the build's cost alone", async () => {
+  const world: World = { tasks: { p: runTask("closed"), q: runTask("running", "q"), b: buildTask("failed") }, lanes: issueLanes([laneRun(), laneRun("q", 1000, null)], "b"), events: [...planning(), ...building(), ...failing(), ...planning("q", 1000).slice(0, 3)], issue: { shown: "planning" }, spend: { b: "3.67", p: "0.64", q: "0.64" } };
+  const { say } = openIssue(world, "/tasks/b");
+  await waitFor(() => expect(badge()).toBe("Planning"));
+  await waitFor(() => expect(screen.getByTestId("issue-cost").textContent).toBe("Planning $0.64. Building $3.67."));
+  // The run's own end, as the stream tells it, before the goal says what the issue does next.
+  say([ev("q", "attempt_finished", 1040, { attempt: 1, tier: "plan", candidate: "", decision: "finished", spent_usd: "0.64" }, "q:run-1"), ev("q", "task_status_changed", 1048, { from: "running", to: "closed", reason: "The planning run finished" })]);
+  await waitFor(() => expect(screen.getByTestId("issue-cost").textContent).toBe("Planning $1.28. Building $3.67."));
+  expect(badge()).toBe("Planning");
+  expect((await title()).textContent).toBe("Add a dark mode");
+});
+
+test("a build that joins an open page shows from its first step, with no step missing, and its own later ones after it", async () => {
+  const world = planned();
+  const { say, streams } = openIssue(world, "/tasks/p?issue=github:o/r%237");
+  await screen.findByTestId("lane-planner-0");
+  const steps = building();
+  const rest = planning().slice(4);
+  // The plan's last events reach the page after the build's first ones happened, so they are newer than those.
+  Object.assign(world, { tasks: { p: runTask("closed"), b: buildTask("running") }, lanes: issueLanes([laneRun()], "b"), events: [...world.events, ...steps] });
+  say(rest);
+  await spoken(["plan", "task"]);
+  const lane = within(await screen.findByTestId("lane-builder-0"));
+  await waitFor(() => expect(lane.getAllByTestId(/^list-step-/).map((step) => step.textContent)).toEqual([expect.stringMatching(/Queued/), expect.stringMatching(/Task run/)]));
+  // The stream starts again for both, and what it sends next lands in the build's lane.
+  await waitFor(() => expect(streams.filter((stream) => stream.live).map((stream) => stream.url.searchParams.get("task_id"))).toContain("b,p"));
+  say([ev("b", "pull_request_opened", 700, { pr_url: "https://github.com/o/r/pull/9", files: ["a"] })]);
+  await waitFor(() => expect(lane.getByText(/Pull request #9 opened/)).toBeTruthy());
+  expect(within(screen.getByTestId("lane-planner-0")).queryByText(/Pull request/)).toBeNull();
+});
+
+test("every tab, and each link to a part of the page, keeps the issue its address names", async () => {
+  const world: World = { tasks: { p: runTask("closed"), b: buildTask("failed", { pr_url: "https://github.com/o/r/pull/9" }) }, lanes: issueLanes([laneRun()], "b"), events: [...planning(), ...building(), ...failing()] };
+  const { place } = openIssue(world, "/tasks/p?issue=github%3Ao%2Fr%237");
+  await screen.findByTestId("lane-builder-0");
+  const query = () => new URLSearchParams(place.now.split("?")[1]);
+  for (const name of ["Changes", "Checks", "Reviews", "Spend", "Terminal", "Timeline"]) {
+    fireEvent.click(screen.getByRole("radio", { name: new RegExp(`^${name}`) }));
+    await waitFor(() => expect(query().get("tab")).toBe(name.toLowerCase()));
+    expect(query().get("issue"), name).toBe("github:o/r#7");
+  }
+  // A step that opens its run's terminal.
+  fireEvent.click(await within(screen.getByTestId("lane-builder-0")).findByText(/^Task run/));
+  fireEvent.click(await screen.findByRole("button", { name: "Open its terminal" }));
+  expect([query().get("run"), query().get("issue"), place.now.split("?")[0]]).toEqual(["b:run-1", "github:o/r#7", "/tasks/p"]);
+});
+
+test("an issue planned again after a failed build follows the new run, and offers no Retry of the build", async () => {
+  const world: World = { tasks: { p: runTask("closed"), b: buildTask("failed") }, lanes: issueLanes([laneRun()], "b"), events: [...planning(), ...building(), ...failing()], issue: { shown: "planning" } };
+  openIssue(world, "/tasks/b");
+  await waitFor(() => expect(retries().length).toBeGreaterThan(0));
+  expect(badge()).toBe("Failed");
+  world.events = [...world.events, ...planning("q", 1000).slice(0, 3)];
+  Object.assign(world, { tasks: { ...world.tasks, q: runTask("running", "q") }, lanes: issueLanes([laneRun(), laneRun("q", 1000, null)], "b") });
+  await spoken(["plan", "task"]);
+  await screen.findByTestId("lane-planner-1");
+  await waitFor(() => expect(badge()).toBe("Planning"));
+  expect(retries()).toHaveLength(0);
+});
+
+test("a card with no status leaves the badge out, and its sentence stands alone", async () => {
+  openIssue({ ...planned(), issue: { shown: null, says: "The goal's budget is spent." } }, "/tasks/p?issue=github:o/r%237");
+  await waitFor(() => expect(screen.getByTestId("issue-says").textContent).toContain("The goal's budget is spent."));
+  expect(screen.queryByTestId("page-status")).toBeNull();
+});
+
+test("an issue that left its goal says why", async () => {
+  openIssue({ ...planned(), lanes: issueLanes([laneRun("p", 0, null)], null, "This issue is no longer in this goal.") }, "/tasks/p?issue=github:o/r%237");
+  await waitFor(() => expect(screen.getByTestId("issue-says").textContent).toContain("This issue is no longer in this goal."));
+});
+
+test.each([404, 422])("a lanes read that answers %i draws the task's own page, with no lanes", async (status) => {
+  openIssue({ tasks: { b: buildTask("failed") }, lanes: status, events: [...building(), ...failing()], spend: { b: "3.67" } }, "/tasks/b");
+  await waitFor(() => expect(screen.getByTestId("path-totals").textContent).toMatch(/from start to end: .*1 run · \$3\.67/));
+  expect(screen.queryByTestId(/^lane-/)).toBeNull();
+  expect(badge()).toBe("Failed");
+  expect(retries()).toHaveLength(1);
+});
+
+test("a task with no goal asks for no lanes, and draws its own page", async () => {
+  const { asked } = openIssue({ tasks: { b: buildTask("failed", { goal_id: null }) }, lanes: 404, events: [...building(), ...failing()] }, "/tasks/b");
+  await screen.findByTestId("path-totals");
+  expect(screen.queryByTestId(/^lane-/)).toBeNull();
+  expect(asked.filter((url) => url.includes("/lanes"))).toEqual([]);
+});
+
+test("the Terminal heads each task's lines with its name, the planning run first, and the Spend tab lists its report above the build's", async () => {
+  openIssue({ tasks: { p: runTask("closed"), b: buildTask("failed") }, lanes: issueLanes([laneRun()], "b"), events: [...planning(), ...building(), ...failing()], spend: { p: "0.64", b: "3.67" } }, "/tasks/b?tab=terminal");
+  await waitFor(() => expect(document.body.textContent).toMatch(/── Planning run ──[\s\S]*── Build ──/));
+  fireEvent.click(screen.getByRole("radio", { name: "Spend" }));
+  await waitFor(() => expect(screen.getAllByRole("heading", { level: 2 }).map((found) => found.textContent)).toEqual(["Planning run", "Build"]));
+  await waitFor(() => expect(screen.getAllByTestId("spend-totals").map((found) => found.textContent)).toEqual([expect.stringContaining("$0.64 spent"), expect.stringContaining("$3.67 spent")]));
 });

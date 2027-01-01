@@ -7,6 +7,7 @@ import { DataTable, Empty, ErrorAlert } from "../../components/ui";
 import { money, numberShort, share } from "../../display";
 import { useData } from "../../data";
 import { handedOver } from "./handover";
+import { useTaskAddress } from "./taskAddress";
 
 const KIND_NAMES: Record<string, string> = { task: "the task's own run", review: "review", fix: "fix" };
 
@@ -33,6 +34,7 @@ function ended(run: TaskSpend["runs"][number]): string {
 // copy with the page's header, and a failed read keeps the report shown with the reason.
 export function SpendReport({ taskId }: { taskId: string }) {
   const read = useData(api.taskSpend(taskId));
+  const address = useTaskAddress();
   const spend: TaskSpend | null = read.data;
   const error = read.error;
 
@@ -73,7 +75,7 @@ export function SpendReport({ taskId }: { taskId: string }) {
           return (
             <Table.Tr key={run.run_id ?? run.attempt} data-testid={`spend-run-${run.attempt}`}>
               <Table.Td>
-                <Anchor component={Link} to={`/tasks/${taskId}?run=${encodeURIComponent(run.run_id ?? "")}`} size="sm">Run {run.attempt}</Anchor>
+                <Anchor component={Link} to={address(taskId, { run: run.run_id ?? "" })} size="sm">Run {run.attempt}</Anchor>
               </Table.Td>
               <Table.Td><Badge variant="light" tt="none" color={run.kind === "review" ? "grape" : run.kind === "fix" ? "orange" : "blue"}>{run.kind}</Badge></Table.Td>
               <Table.Td><Text size="xs" ff="monospace">{(run.candidate ?? "").replace(/^harness:/, "")}</Text></Table.Td>

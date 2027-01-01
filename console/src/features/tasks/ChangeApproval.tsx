@@ -16,6 +16,7 @@ import { dateTimeWithZone, number } from "../../display";
 import { approvers, whyHeld } from "./approvalWords";
 import { useShownChange } from "./shownChange";
 import { PullFinding, repoOf } from "./PullFinding";
+import { useTaskAddress } from "./taskAddress";
 import { offers } from "./TaskManagerPanel";
 import { TASK } from "./taskCommands";
 
@@ -154,10 +155,11 @@ const GOOD = "var(--mantine-color-teal-6)", BAD = "var(--mantine-color-orange-6)
 // What Muxxy's last review of the change said, and the security review's word where one ran.
 function Review({ taskId, data }: { taskId: string; data: Shown }) {
   const { review, security_review: security } = data;
+  const address = useTaskAddress();
   const open = (review?.findings ?? []).filter((finding) => !finding.dismissed);
   const passed = !!review && (review.verdict === "clean" || !open.length);
   const older = review?.head_sha && data.head_sha && review.head_sha !== data.head_sha ? " an earlier commit" : "";
-  const link = <Anchor component={Link} to={`/tasks/${taskId}?tab=reviews`} size="sm">See the review</Anchor>;
+  const link = <Anchor component={Link} to={address(taskId, { tab: "reviews" })} size="sm">See the review</Anchor>;
   // Muxxy cannot tell whether the security review read this commit: GitHub did not answer, or the review came first.
   const which = security?.current === false ? " an earlier commit" : "";
   const secured = security?.current == null ? "The last security review" : "The security review";
