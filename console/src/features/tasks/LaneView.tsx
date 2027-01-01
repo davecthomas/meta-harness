@@ -64,6 +64,9 @@ export function Lanes({ page, shown, waits, checks, system, usd, pick, folds, ne
   }] : [];
   const followed = calmed([...withWait(last.steps, waits), ...ask], system);
   const standing = { standing: task.standing, ended: task.ended, system };
+  // A build in one lane costs what its spend report says, as the line above names it. A build planned again fills several
+  // lanes, which the report does not tell apart: each then shows the cost of its own steps.
+  const oneBuild = lanes.filter((lane) => lane.worker === "builder").length === 1;
   return (
     <div data-testid="task-path">
       <TimeAndCost page={page} usd={usd} />
@@ -83,7 +86,7 @@ export function Lanes({ page, shown, waits, checks, system, usd, pick, folds, ne
                   <Text size="xs" c="dimmed">{WORKERS[lane.worker].starts}</Text>
                 </Group>
               )}
-              <LaneBox lane={lane} status={live ? shown : before ?? (newest && statusOf(newest, needed))} cost={lane.worker === "planner" ? costs(page, [lane]) : null} folded={folds.folded(lane.key)} onToggle={() => folds.toggle(lane.key)}>
+              <LaneBox lane={lane} status={live ? shown : before ?? (newest && statusOf(newest, needed))} cost={lane.worker === "planner" ? costs(page, [lane]) : oneBuild && usd ? money(usd) : null} folded={folds.folded(lane.key)} onToggle={() => folds.toggle(lane.key)}>
                 {(live ? followed : lane.steps).length > 0 ? (
                   <PathSteps
                     {...opening}

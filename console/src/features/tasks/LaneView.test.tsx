@@ -29,6 +29,14 @@ test("an issue's planning run and its build are two lanes of one page, each head
   expect(screen.getByTestId("issue-cost").textContent).toBe("Planning $0.64. Building $3.67.");
 });
 
+test("the Builder's header and the line above it name one cost for the build, its spend report's", async () => {
+  // The report counts what no step shows, so it is more than the steps' $3.67.
+  openIssue({ ...DONE(), spend: { b: "4.10" } }, "/tasks/b");
+  const builder = await header("builder-0");
+  await waitFor(() => expect(builder.textContent).toContain("$4.10"));
+  expect(screen.getByTestId("issue-cost").textContent).toBe("Planning $0.64. Building $4.10.");
+});
+
 test("a lane's header folds and unfolds it, and is tall enough to press", async () => {
   openIssue(BUILT(), "/tasks/b");
   const planner = await header("planner-0");
