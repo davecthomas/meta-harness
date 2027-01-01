@@ -74,9 +74,10 @@ class Row:
 
     @property
     def many(self) -> str:
-        """Several of the kind, in the first word people use for it, such as `tasks` or `checks`."""
-        word = self.called[0]
-        return word if word.endswith("s") else f"{word}s"
+        """Several of the kind, in the first words people use for it, such as `tasks`, `checks` or `reviews of a pull
+        request`."""
+        word, of, whose = self.called[0].partition(" of ")
+        return f"{word if word.endswith('s') else f'{word}s'}{of}{whose}"
 
 
 # Every kind, by its name. A row is added here and its finder written beside its kind's reads.

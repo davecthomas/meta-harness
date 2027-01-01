@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import jsonschema
 import pytest
+import talk_lists
 
 from meta_harness import display, said
 from meta_harness.events import types
@@ -47,6 +48,9 @@ class Tasks:
 
     def list(self, statuses: object, goal_id: str | None, limit: object) -> list[dict]:
         return [dict(row) for row in self.rows if not goal_id or row["goal_id"] == goal_id]
+
+    def newest(self, limit: int, goal_id: str | None = None, stage: str | None = None) -> dict:
+        return talk_lists.newest_tasks(self.rows, limit, goal_id, stage)
 
     def get(self, task_id: str) -> dict:
         return next(dict(row) for row in self.rows if row["id"] == task_id)
@@ -125,7 +129,7 @@ def _source(*told: tuple, tasks: Tasks | None = None, zone: str = "UTC") -> talk
         goal=lambda goal_id: next(dict(goal) for goal in GOALS if goal["id"] == goal_id),
         plan=lambda goal_id: {},
         search=lambda text: {},
-        every_goal=lambda: [dict(goal) for goal in GOALS],
+        goal_page=talk_lists.goal_page(GOALS),
         attempts=lambda task_id: RUNS.get(task_id, []),
     )
     return talk_tools.Session(tasks or Tasks(), events=Events(*told), reads=reads, zone=zone)

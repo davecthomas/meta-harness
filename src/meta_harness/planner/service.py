@@ -4730,12 +4730,6 @@ def create_app(
             found, _ = store.page_goals(conn, list(store.OPEN_GOAL_STATUSES), 100, 0)
         return rows(found)
 
-    def goals_ever() -> list[dict]:
-        """The asking person's goals, ended ones too, newest first, each as every list shows it."""
-        with app.state.pool.connection() as conn:
-            found, _ = store.page_goals(conn, None, None, 0)
-        return rows(found)
-
     def plan_as_shown(goal_id: str) -> dict:
         """The goal's plan as its page shows it to whoever asks, without its figures for one who may not see the
         goal's spend (owners.spend_shown)."""
@@ -4755,7 +4749,7 @@ def create_app(
             goal=lambda goal_id: rows([load(goal_id)])[0],
             plan=plan_as_shown,
             search=lambda text: search(q=text, who=""),
-            every_goal=goals_ever,
+            goal_page=goals_page,
             attempts=lambda task_id: task_attempts.recorded(events, task_id),
         ),
         clients.scheduler(),

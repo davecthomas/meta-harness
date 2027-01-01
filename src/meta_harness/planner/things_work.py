@@ -16,9 +16,9 @@ from types import SimpleNamespace
 from typing import Any
 
 from meta_harness import code_hosts, passes, said, shown
-from meta_harness.planner import goal_moves, goal_types, membership, overview_activity, store, things_events
+from meta_harness.planner import goal_moves, membership, overview_activity, store, things_events
 from meta_harness.planner import user_activity
-from meta_harness.tasks import performance
+from meta_harness.tasks import client, performance
 
 type Thing = dict[str, Any]
 # What an event records, as a thing, or None for an event that records none a person is told of. The titles are of what
@@ -42,6 +42,8 @@ SAVED, APPROVED = "plan_saved", "plan_approved"
 # How many events one read asks for: a thing has several, and some record nothing a person is told of. A search for only
 # the closed pull requests, say, passes over the rest, so each of its reads asks for more.
 EVENTS_PER_READ, EVENTS_PER_NARROWED_READ = 100, 500
+# How many goals one read asks for while it looks for the last one that started.
+GOALS_PER_READ = 25
 
 
 def _moment(at: Any) -> datetime:
@@ -71,9 +73,29 @@ async def _goal_of(source: Any, goal: str, task: str) -> str:
 # Goals.
 
 
-def goal_rows(source: Any) -> list[dict[str, Any]]:
-    """The person's goals, ended ones too, as every list shows them. A conversation given only the open ones has those."""
-    return (source.reads.every_goal or source.reads.goals)()
+def goal_rows(source: Any, most: int, sort: str = "started", **asked: Any) -> list[dict[str, Any]]:
+    """The person's goals as the goal list orders and gives them, ended ones too: the one that started last first, and
+    no more than `most`. One that has not started counts from when it was created. asked: the list's own filters and
+    offset (goals_page in planner/service.py). A conversation given no such read has none."""
+    read = source.reads.goal_page
+    return read(limit=most, sort=sort, descending=True, **asked)["goals"] if read is not None else []
+
+
+def last_started(source: Any) -> dict[str, Any] | None:
+    """The goal that started last. The list holds a goal that has not started by when it was created, so those are
+    passed over, a page at a time."""
+    offset = 0
+    while True:
+        rows = goal_rows(source, GOALS_PER_READ, offset=offset)
+        began = next((row for row in rows if row.get("started_at")), None)
+        if began is not None or len(rows) < GOALS_PER_READ:
+            return began
+        offset += GOALS_PER_READ
+
+
+def last_created(source: Any) -> dict[str, Any] | None:
+    """The goal that was created last."""
+    return next(iter(goal_rows(source, 1, "created")), None)
 
 
 def goal_title(row: dict[str, Any]) -> str:
@@ -99,12 +121,12 @@ def goal_thing(row: dict[str, Any]) -> Thing:
     }
 
 
-def _goal_fits(row: dict[str, Any], which: str) -> bool:
-    """Whether a goal is one of those a word narrows goals to: open, ended, or of a type."""
-    if which in (OPEN, ENDED):
-        return (row.get("status") in goal_moves.ENDED) == (which == ENDED)
-    # A served row names its type in place of the columns that hold it (goal_types.give).
-    return not which or which == (row.get("type") or goal_types.type_from(row, goal_types.kept_in(row)).name)
+def _narrowed(which: str) -> dict[str, Any]:
+    """The goal list's own filter for a word goals are narrowed by: open, ended, or a type's name."""
+    statuses = {OPEN: store.OPEN_GOAL_STATUSES, ENDED: goal_moves.ENDED}.get(which)
+    if statuses is not None:
+        return {"statuses": list(statuses)}
+    return {"of_type": which} if which else {}
 
 
 async def goals(source: Any, *, goal: str = "", task: str = "", which: str = "", most: int) -> list[Thing]:
@@ -112,15 +134,17 @@ async def goals(source: Any, *, goal: str = "", task: str = "", which: str = "",
     only = await _goal_of(source, goal, task)
     if task and not only:
         return []
-    rows = [await asyncio.to_thread(source.reads.goal, only)] if only else await asyncio.to_thread(goal_rows, source)
-    return _newest([goal_thing(row) for row in rows if _goal_fits(row, which)], most)
+    held = {"ids": [only]} if only else {}
+    rows = await asyncio.to_thread(lambda: goal_rows(source, most, **held, **_narrowed(which)))
+    return [goal_thing(row) for row in rows]
 
 
 # Tasks.
 
 
 def task_rows(source: Any) -> list[dict[str, Any]]:
-    """The person's tasks as the Tasks page lists them, which leaves out a deploy's smoke tasks."""
+    """Every task of the person's that the Tasks page lists, which leaves out a deploy's smoke tasks, for a time the
+    page has no order by: when each started, or was created."""
     return [row for row in source.tasks.list(None, None, None) if row.get("task_type") != performance.SMOKE]
 
 
@@ -146,14 +170,21 @@ def task_thing(row: dict[str, Any]) -> Thing:
 
 
 async def tasks(source: Any, *, goal: str = "", task: str = "", which: str = "", most: int) -> list[Thing]:
-    """The person's tasks by when each one's status last changed. goal: only the goal's current work."""
+    """The person's tasks by when each one's status last changed, as the Tasks page orders them. goal: only the goal's
+    current work, so as many are read as a page holds, since a task whose issue left the goal is passed over."""
     if task:
-        rows = [await asyncio.to_thread(source.tasks.get, task)]
-    elif goal:
-        rows = await asyncio.to_thread(membership.current, await asyncio.to_thread(source.tasks.list, None, goal, None))
-    else:
-        rows = await asyncio.to_thread(task_rows, source)
-    return _newest([one for one in map(task_thing, rows) if not which or one["stage"] == which], most)
+        one = task_thing(await asyncio.to_thread(source.tasks.get, task))
+        return [one] if which in ("", one["stage"]) else []
+    asked = client.PAGE if goal else most
+    page = await asyncio.to_thread(source.tasks.newest, asked, goal_id=goal or None, stage=which or None)
+    rows = await asyncio.to_thread(membership.current, page["tasks"]) if goal else page["tasks"]
+    return [task_thing(row) for row in rows[:most]]
+
+
+async def every_task(source: Any, goal: str) -> list[Thing]:
+    """All of a goal's current work, newest first, for an answer that counts it."""
+    rows = await asyncio.to_thread(membership.current, await asyncio.to_thread(source.tasks.list, None, goal, None))
+    return _newest([task_thing(row) for row in rows], len(rows))
 
 
 def by_stage(found: list[Thing]) -> dict[str, int]:
@@ -330,13 +361,20 @@ def _plan(event: dict[str, Any], known: dict[str, str]) -> Thing | None:
     }
 
 
+def _goal_titles(source: Any) -> Titles:
+    """The titles of the goals some events are about, as the person may read them."""
+
+    def titles(events: list[dict[str, Any]]) -> dict[str, str]:
+        ids = sorted({str(event["payload"]["goal_id"]) for event in events if event["payload"].get("goal_id")})
+        return {str(row["id"]): goal_title(row) for row in goal_rows(source, len(ids), ids=ids)} if ids else {}
+
+    return titles
+
+
 async def plans(source: Any, *, goal: str = "", task: str = "", which: str = "", most: int) -> list[Thing]:
     """The versions of the goals' plans by when each was saved or approved. task: only its goal's."""
     only = await _goal_of(source, goal, task)
     if task and not only:
         return []
-    rows = [await asyncio.to_thread(source.reads.goal, only)] if only else await asyncio.to_thread(goal_rows, source)
-    known = {str(row["id"]): goal_title(row) for row in rows}
-    return await _recorded(
-        source, (SAVED, APPROVED), _plan, lambda events: known, goal=only, task="", which=which, most=most
-    )
+    types, titles = (SAVED, APPROVED), _goal_titles(source)
+    return await _recorded(source, types, _plan, titles, goal=only, task="", which=which, most=most)
