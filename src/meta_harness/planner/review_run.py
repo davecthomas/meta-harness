@@ -934,16 +934,27 @@ def _change(subject: Subject, goal_id: str, named: set[str], change: Callable[[d
     return changed
 
 
-def current(subject: Subject, goal_id: str, newest: Any = None) -> dict | None:
+def _run_to(every: list[dict], version: Any) -> list[dict]:
+    """The reviews of the run that read this version, up to its own: each run of reviews starts at round 1."""
+    found: list[dict] = []
+    for row in every:
+        found = [row] if row["round"] == 1 else [*found, row]
+        if row["version"] == version:
+            return found
+    return []
+
+
+def current(subject: Subject, goal_id: str, newest: Any = None, version: Any = None) -> dict | None:
     """The review as its page shows it: who reviewed, how many rounds, whether one is running, every finding of this
     run of reviews with its status, merged across rounds, what they count to, their ids as a page groups them
     (groups), and what it found in one line (said.review_line). None when there is none. newest: the subject's
-    version now, which that line names when the review read an earlier one."""
+    version now, which that line names when the review read an earlier one. version: the review of this version in
+    place of the newest, with the rounds of its run before it."""
     every = rows(subject, goal_id)
-    found = subject.this_run(goal_id, every)
+    found = subject.this_run(goal_id, every) if version is None else _run_to(every, version)
     # A review canceled when its subject was edited is of the version before: it stays, as it was, until a
     # review of a later version starts, and what it found is not asked of the edited version.
-    stale = not found and bool(every) and every[-1]["state"] == "canceled"
+    stale = version is None and not found and bool(every) and every[-1]["state"] == "canceled"
     if stale:
         found = [every[-1]]
     if not found:

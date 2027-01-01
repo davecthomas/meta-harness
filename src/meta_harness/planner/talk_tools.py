@@ -70,6 +70,8 @@ class Reads:
     plan: Callable[[str], dict]
     # The goals and tasks a text names, as the command palette's search finds them.
     search: Callable[[str], dict]
+    # One goal's issues as its Work tab shows them (GET /v1/goals/{goal_id}/issues).
+    issues: Callable[[str], Awaitable[dict]] | None = None
 
 
 @dataclass

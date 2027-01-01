@@ -4752,6 +4752,7 @@ def create_app(
             goal=lambda goal_id: rows([load(goal_id)])[0],
             plan=plan_as_shown,
             search=lambda text: search(q=text, who=""),
+            issues=lambda goal_id: goal_issues(goal_id, ""),
         ),
         clients.scheduler(),
     )
