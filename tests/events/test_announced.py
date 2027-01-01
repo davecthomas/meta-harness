@@ -1,9 +1,8 @@
-"""Each write of a field that pages and passes act on sends the event that announces it, and the planner's watch finds
-a change that sent none (events/announced.py).
+"""Each write of a field that pages and passes act on sends the event that announces it (events/announced.py).
 
-The first half reads the source: a function that writes an announced field is named beside the field, and either takes
-`changed` (planner/link_changes.py), which its caller records, or is named here with what says its change. The lists
-only get shorter."""
+These read the source: a function that writes an announced field is named beside the field, and either takes `changed`
+(planner/link_changes.py), which its caller records, or is named here with what says its change. The lists only get
+shorter."""
 
 import ast
 import re

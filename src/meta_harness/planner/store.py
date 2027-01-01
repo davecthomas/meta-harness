@@ -1999,23 +1999,6 @@ def title_and_statement(conn: psycopg.Connection, goal_id: str) -> dict[str, Any
         return cur.fetchone()
 
 
-def every_goal_status(conn: psycopg.Connection) -> list[tuple[str, str]]:
-    """Every goal's id and status."""
-    return conn.execute("SELECT id, status FROM planner.goal").fetchall()
-
-
-def announced_links(conn: psycopg.Connection, statuses: list[str], refs: list[str]) -> list[tuple[Any, ...]]:
-    """The fields other parts of Muxxy act on (events/announced.py) of each issue whose goal has one of these statuses,
-    and of each of these issues whatever its goal's status: ref, goal, the goal's status, state, dropped, and the kind
-    and cause of its hold."""
-    return conn.execute(
-        "SELECT l.ref, l.goal_id, g.status, l.state, l.dropped, l.held_kind, l.held_cause "
-        "FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
-        "WHERE g.status = ANY(%s) OR l.ref = ANY(%s)",
-        (statuses, refs),
-    ).fetchall()
-
-
 def base_fix_of_task(conn: psycopg.Connection, task_id: str) -> TupleRow | None:
     """A row when the task is the one that fixes its repo's failing base (base_fix.py), else None."""
     return conn.execute(

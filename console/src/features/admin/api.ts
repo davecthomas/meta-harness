@@ -252,7 +252,6 @@ export interface PassStatus {
 export interface HealthEvents {
   arrival: EventCheck & { seconds: number | null };
   loss: EventCheck;
-  changes: EventCheck;
   passes: PassStatus[];
 }
 
@@ -659,8 +658,6 @@ const withPage = (page: PublicPage, found: { pages: PublicPage[]; max_chars: num
 // agree. It is how often the scheduler looks at each server (scheduler/servers.py LOOK_SECONDS).
 const SANDBOXES_PACE = { ms: 15_000, why: "no event says that a server stopped, or that another user's task got a task sandbox" };
 
-export const HEALTH_PACE = { ms: 60_000, why: "a stalled health check or event stream may send no change" };
-
 // The old endpoints for File, Send and Undo took no body.
 const selectionBody = (selection?: HealthSelection): string | undefined => selection === undefined ? undefined : JSON.stringify({ selection });
 
@@ -754,7 +751,7 @@ export const adminApi = {
   previewPublicPage: (name: string, body: string) =>
     send<{ html: string }>(`/v1/admin/pages/${name}/preview`, { method: "POST", body: JSON.stringify({ body }), headers: SAVES_NOTHING }, {}),
   // The page says how issues are filed and why System health is off, which a save of its settings changes.
-  health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health", "config"], every: HEALTH_PACE }),
+  health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health", "config"] }),
   // What is wrong with Muxxy and how far its fix is, for someone who does not read the problems.
   healthBrief: () =>
     read<HealthBrief>("/v1/sysadmin/health-brief", {

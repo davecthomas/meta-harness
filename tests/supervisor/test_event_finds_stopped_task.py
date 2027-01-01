@@ -312,7 +312,7 @@ async def test_a_budget_reaches_no_other_task_of_its_goal_and_an_issues_words_no
 
 
 async def test_what_happens_to_the_blocker_reaches_the_task_that_waits_for_its_issue(world: World):
-    """The blocker stopped or started again, or its close was found by the watch and not by its own event."""
+    """The blocker stopped or started again."""
     first, second = world.two("needs_work")
     blocker, other = world.two("max_turns")
     world.waits_on(first, [world.refs[blocker]])
@@ -330,8 +330,6 @@ async def test_what_happens_to_the_blocker_reaches_the_task_that_waits_for_its_i
 
     assert found.looked_at == 2, "the blocker, and the task that waits for it"
     assert _saved(first)["steps"] != {} and _saved(second) == left
-    said = {"table": "planner.issue_link", "field": "state", "row": world.refs[blocker], "missing": ["issue_closed"]}
-    assert await world.hears("change_found", payload={**said, "ref": world.refs[blocker]}) == 2
 
 
 # What is saved of a stopped task.

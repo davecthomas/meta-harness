@@ -1837,9 +1837,9 @@ REGISTRY: list[EventType] = [
         1,
         _object({"ref": {"type": "string"}, "goal_id": {"type": "string"}}, ["ref", "goal_id"]),
     ),
-    # A field that other parts of Muxxy act on changed, and none of the events that announce it was recorded
-    # (events/announced.py watch): the table and field, the row (an issue's ref, a goal's id or a task's id), the goal
-    # or the task it is about, and the event types that should have said it.
+    # A field that other parts of Muxxy act on changed, and none of the events that announce it was recorded: the table
+    # and field, the row (an issue's ref, a goal's id or a task's id), the goal or the task it is about, and the event
+    # types that should have said it. Nothing records one: the type stays registered.
     EventType(
         "change_found",
         1,

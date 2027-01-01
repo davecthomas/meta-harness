@@ -181,17 +181,37 @@ test("a checks step opened in the list draws its commit's workflows, read only t
   expect(asked).toEqual([]);
 
   fireEvent.click(line("Checks failed"));
+  expect(within(screen.getByTestId("list-opened")).getByText("Reading the checks…")).toBeTruthy();
   const failed = await within(screen.getByTestId("list-opened")).findByTestId("check-flows");
   expect(asked).toEqual(["/v1/pulls/t/checks?sha=c1"]);
   expect(within(failed).getByTestId("checks-together").textContent).toBe("These ran at the same time. None waited on another.");
-  expect(within(failed).getByTestId("flow-open-audit.yml")).toBeTruthy();
+  // The line was the first click: the workflows show at once, each closed, with no second control over them.
+  expect(screen.queryByRole("button", { name: "Workflows" })).toBeNull();
+  expect(within(failed).getByTestId("flow-closed-audit.yml").textContent).toBe("supply chain1 failed");
 
   fireEvent.click(line("Waiting for the pull request's checks"));
   const waiting = within(screen.getByTestId("list-opened")).getByTestId("check-flows");
   expect(within(waiting).getByTestId("checks-together").textContent).toContain("The review starts when every one has passed.");
-  expect(within(waiting).getByTestId("flow-audit").textContent).toContain("so far");
+  expect(within(waiting).getByTestId("flow-closed-audit.yml").textContent).toBe("supply chain1 running");
   // A step that is no round of checks draws none.
   fireEvent.click(line("Pull request #873 opened"));
   expect(within(screen.getByTestId("list-opened")).queryByTestId("check-flows")).toBeNull();
   expect(asked).toHaveLength(1);
+});
+
+test("each workflow under an opened checks step opens and closes with its arrow", async () => {
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify(commit("c1", { ended: "failed" })), { status: 200 }));
+  const events = [ev("pull_request_opened", { pr_url: "https://github.com/o/r/pull/873", files: ["a"] }), ev("pull_request_checks", { state: "failed", failed: ["audit"], head_sha: "c1" }, 600)];
+  show(events, null, true);
+  fireEvent.click(screen.getByTestId(`list-step-${steps(events).find((s) => s.title === "Checks failed")!.key}`));
+  const arrow = (box: HTMLElement) => within(box).getByRole("button", { name: /supply chain/ });
+  const closed = await screen.findByTestId("flow-closed-audit.yml");
+  expect(arrow(closed).getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(arrow(closed));
+  const open = screen.getByTestId("flow-open-audit.yml");
+  expect(arrow(open).getAttribute("aria-expanded")).toBe("true");
+  expect(within(open).getByTestId("flow-audit")).toBeTruthy();
+  fireEvent.click(arrow(open));
+  expect(screen.getByTestId("flow-closed-audit.yml")).toBeTruthy();
+  expect(screen.queryByTestId("flow-audit")).toBeNull();
 });

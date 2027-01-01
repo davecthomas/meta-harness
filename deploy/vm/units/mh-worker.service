@@ -19,6 +19,9 @@ ExecStartPre=/bin/sh -c 'test "$$(/usr/bin/docker inspect -f {{.State.Running}} 
 ExecStart=/bin/sh -c 'exec "$$(pwd -P)/.venv/bin/python" -m meta_harness.run_service.worker'
 Restart=always
 RestartSec=5
+# The worker tells systemd every 30 seconds that its event loop still turns (src/meta_harness/watchdog.py). After five
+# minutes with no message, systemd ends the worker and starts it again.
+WatchdogSec=300
 # Let a running activity hand its run to the next worker attempt. The worker gives its activities 60 seconds
 # to finish (worker.GRACEFUL_STOP) and then sends its events, so systemd waits longer than that.
 KillSignal=SIGINT

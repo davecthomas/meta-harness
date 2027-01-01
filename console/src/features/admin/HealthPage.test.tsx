@@ -46,7 +46,7 @@ const LIST: HealthList = {
 
 // The Events part has tests of its own (HealthEvents.test.tsx).
 const FINE = { good: true, at: NOW, says: "", signature: "" };
-const EVENTS: HealthEvents = { arrival: { ...FINE, seconds: 0.3 }, loss: FINE, changes: FINE, passes: [] };
+const EVENTS: HealthEvents = { arrival: { ...FINE, seconds: 0.3 }, loss: FINE, passes: [] };
 
 type Sent = { url: string; method: string; body: unknown };
 function serve(sent: Sent[], list: () => HealthList, refuse = false, watching = "g-1") {
@@ -703,16 +703,24 @@ test("Unknown and Watching stay open without an active priority, while Expired k
   expect(screen.getByText("Peak priority: high")).toBeTruthy();
 });
 
-test("a silent stall replaces old actions and attention without waiting for an event", async () => {
+test("the list is read again on a health change, never on a timer, and replaces old actions and attention", async () => {
   fakeTime();
+  let reads = 0;
   let row = problem({ freshness: "active", attention: true, selection });
-  serve([], () => ({ ...LIST, problems: [row] }));
+  serve([], () => {
+    reads += 1;
+    return { ...LIST, problems: [row] };
+  });
   act(() => streamIs(true));
   draw();
   await pass(10);
   expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
   row = problem({ freshness: "unknown", freshness_reason: "The last check is overdue.", applies: false, buttons: [], selection });
-  await pass(60_000);
+  await pass(60 * 60_000);
+  expect(reads).toBe(1);
+  expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+  await act(() => changed({ kinds: ["health"] }));
+  expect(reads).toBe(2);
   expect(screen.getByText("Unknown")).toBeTruthy();
   expect(screen.getByRole("radio", { name: "Needs attention 0" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();

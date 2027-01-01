@@ -179,9 +179,12 @@ as the person, reaches what the console's `run` tool does not, and it meets ever
 - **A goal or a task by when it started.** A person often means "the most recent goal" or "the goal I just made".
   The `goal` and `task` inputs of every tool, `goal`, `plan` and `task` too, take these in place of a name, and
   the tool schema lists them:
-  - `most recent started`: the person's open goal, or task, that started last;
+  - `most recent started`: the person's goal, or task, that started last;
   - `most recent created`: the one created last, started or not;
   - `most recent`: the one that started last, else the one created last.
+
+  Each picks from all of them, finished or not. A change the one found cannot take says why
+  (`docs/specs/voice-says-what-the-console-shows.md`).
 
   `talk_tools.meant` reads them from the person's own goals or tasks, as the goal list and the task list serve
   them. The question before a change reads back the title it found, so a person hears which goal Muxxy means.
@@ -294,7 +297,7 @@ fakes, and so is the model's side of the conversation.
   no answer says it could not be read.
 - `open` sends the page's address with the goal filled in, and tells Muxxy whether the console opened it.
 - A command the console sent still runs through `run`, as now.
-- `most recent started` finds the person's open goal that started last. `most recent created` finds the one
+- `most recent started` finds the person's goal that started last. `most recent created` finds the one
   created last. Another person's newer goal is never found.
 - "Cancel the most recent goal" asks first with that goal's title, then calls its cancel route on a yes.
   "Cancel it and close its issues" sends `close_issues: true`.

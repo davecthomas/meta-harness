@@ -260,6 +260,32 @@ test("a part showing several reads shares each with the parts showing it, and a 
   expect(times("/users")).toBe(1);
 });
 
+test("a part showing several reads leaves one it drops, which is then read on no pace and no change, and shows it at once when it is back", async () => {
+  vi.useFakeTimers();
+  let users = "u";
+  answers.set("/settings", () => "s");
+  answers.set("/users", () => users);
+  const everySecond = (path: string, on: "config" | "users") => read<string>(path, { on: [on], every: { ms: 1000, why: "a test" } });
+  const [settings, people] = [everySecond("/settings", "config"), everySecond("/users", "users")];
+  const page = render(<ShowsEach of={[settings, people]} />);
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect([times("/settings"), times("/users")]).toEqual([2, 2]);
+  page.rerender(<ShowsEach of={[settings]} />);
+  expect(text("each")).toBe('"s"');
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect([times("/settings"), times("/users")]).toEqual([5, 2]);
+  page.rerender(<ShowsEach of={[]} />);
+  expect(text("each")).toBe("");
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect([times("/settings"), times("/users")]).toEqual([5, 2]);
+  users = "changed";
+  page.rerender(<ShowsEach of={[people]} />);
+  expect(text("each")).toBe('"u"');
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(text("each")).toBe('"changed"');
+  expect([times("/settings"), times("/users")]).toEqual([5, 3]);
+});
+
 test("a part showing several reads follows each one's pace as its description changes it", async () => {
   vi.useFakeTimers();
   answers.set("/settings", () => "s");

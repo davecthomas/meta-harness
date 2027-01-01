@@ -18,6 +18,24 @@ export const stillGoing = (checks: PullChecks): boolean => checks.checks.some((c
 export const endedAs = (check: PullCheck): "passed" | "failed" | "stopped" =>
   check.ended === "passed" || check.ended === "failed" ? check.ended : "stopped";
 
+// A check's state, as the Checks table's badge and a workflow's count both say it. held: an outside system holds the
+// task, so a check that did not pass raises no alarm: it runs again once the system is back. onBase: the check fails
+// on the default branch too, so it is not the change's to fix, and raises no alarm either.
+export type CheckState = "failed" | "stopped" | "onBase" | "held" | "running" | "queued" | "passed" | "skipped";
+
+export function stateOf(check: PullCheck, held: boolean, onBase: boolean): CheckState {
+  if (!ended(check)) return check.status === "queued" ? "queued" : "running";
+  const how = endedAs(check);
+  if (how === "passed") return check.skipped ? "skipped" : "passed";
+  return onBase ? "onBase" : held ? "held" : how;
+}
+
+// What each state is called.
+export const STATE_WORDS: Record<CheckState, string> = {
+  failed: "Failed", stopped: "Stopped", onBase: "Fails on the default branch too", held: "Did not pass", running: "Running", queued: "Waiting to start",
+  passed: "Passed", skipped: "Skipped",
+};
+
 // How long a check has run, or ran. Counted here while it is still going, from when it started.
 export function ran(check: PullCheck, now: number): number | null {
   if (check.seconds !== null) return check.seconds * 1000;

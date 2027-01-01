@@ -144,7 +144,8 @@ goals every minute, and the scheduler checks tasks every three seconds. Both int
 Temporal. The worker takes its work from Temporal and updates the task service. It tells the scheduler when each
 sandbox starts and goes. The edge forwards the console's requests to the API services.
 
-**When one fails.** systemd restarts it. An error in one goal's sweep does not stop the others. A failed scheduler or
+**When one fails.** systemd restarts a service that exits, and one whose event loop has stopped for five minutes
+([The watchdog](#the-watchdog)). An error in one goal's sweep does not stop the others. A failed scheduler or
 Task Manager pass is logged, and the next pass runs. If a workflow cannot start, the scheduler releases the task's
 lock and tries again. If an admitted or running task has had no workflow for three minutes, the Task Manager recovers
 it. It does this up to three times, and the next recovery fails the task.
@@ -557,8 +558,7 @@ service one follower reads the live stream for the whole service (`Follower`, `e
 
 **When it fails.** Most events wait in the sender's memory, and the sender keeps trying. New events are dropped when
 10,000 are waiting, and waiting events can be lost if the process ends. A drop is logged as an error. `run_prompt` and
-`attempt_finished` events do not use that queue. They must be stored before their activity can succeed. Once per
-minute the planner looks for a change whose event is missing ([Announced changes](#announced-changes)).
+`attempt_finished` events do not use that queue. They must be stored before their activity can succeed.
 
 Muxxy reports its own trouble with events on System health:
 
@@ -2968,8 +2968,7 @@ Sweeps cover `active` and `budget_exhausted` goals every `MH_PLANNER_SWEEP_SECON
 Between the timer's sweeps, an event starts a turn for the goals it reaches (`service.woken_sweep`):
 
 - **The events:** a task's or a goal's status changed, or a goal was met. An issue closed, reopened, or was dropped,
-  added or released. A check of a base branch ended. The watch found a change no event said (`change_found`,
-  [Announced changes](#announced-changes)).
+  added or released. A check of a base branch ended.
 - **The goals** (`wakes.goals_of`): the goal an event names, and each goal that works in a repo it names. For an issue
   it names, the goal that holds the issue and each goal with an issue that waits on it.
 - **The work:** the turn works on the goal its events named. It starts the goal when its wait is over, then sweeps,
@@ -4534,11 +4533,11 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   failures with `base_failures.state_with`. Its `state` is `stopped` when no check failed and one stopped. It lists
   `stopped` apart from `failed`, and says `failed` at once for a failure of the change, while other checks still
   run. It takes an optional `sha`: a commit the task's own `pull_request_checks` events name, or its merge
-  commit. Any other is refused (`inbound.Refused`), and none reads the newest commit. The Timeline reads each checks
-  step's commit this way and draws its workflows in the step (Checks on the path). The Checks tab is the table of one
-  commit's checks. A checks step opens it on the step's own commit (`?tab=checks&sha=`), and the tab says when that
-  commit is not the answer's `newest`. The route keeps `conclusion` only for console pages loaded before the change.
-  `tests/test_check_endings.py` fails a file in `console/src` that reads a conclusion.
+  commit. Any other is refused (`inbound.Refused`), and none reads the newest commit. When a person opens a checks step
+  on the Timeline, it reads the step's commit this way and draws its workflows in the step (Checks on the path). The
+  Checks tab is the table of one commit's checks. A checks step opens it on the step's own commit (`?tab=checks&sha=`),
+  and the tab says when that commit is not the answer's `newest`. The route keeps `conclusion` only for console pages
+  loaded before the change. `tests/test_check_endings.py` fails a file in `console/src` that reads a conclusion.
 - **A check that stopped:** only a failed check counts against a change, in `base_failures` and in the base's health
   before a merge. A stop is no failure of the base's code. Base repair asks `of_check` about it, as the wait before a
   review does (the table in Review loop). A stop GitHub says a newer run replaced is left to that run when it is on
@@ -5127,8 +5126,8 @@ the tasks it reaches (`loop.reached`). `rules.decide` gives each task not `close
   `system` and `outside` name the system, and the reason is its one sentence (`outside.says`).
 
 **Turns that events start.** An event starts a turn when a task's or a goal's status changed, a pull request merged or
-an issue closed. So does one that says a check of a base branch ended, the configuration was saved, an outside
-system went down or came back, or the watch found a change no event said (`change_found`).
+an issue closed. So does one that says a check of a base branch ended, the configuration was saved, or an outside
+system went down or came back.
 
 - **The tasks:** each task an event names, the task of an issue it names, and the blocked tasks that wait on either. An
   event that names a repo reaches every task in it, and a goal's changed status reaches every task of the goal. An
@@ -5695,17 +5694,6 @@ its events and the functions that may write it:
 - **Writes with no event:** `tests/events/test_announced.py` reads the source. It fails a function that writes one of
   these fields and is not declared, and a caller that drops `changed`. A writer or caller whose change another event
   says is listed there with that event. The lists only get shorter.
-- **The watch:** the planner's `announced changes` pass (`announced.watch`) reads these fields once per minute: every
-  goal, each issue of a goal that has not ended, and each task that has not ended. It reads a row that ended once more.
-  It compares two readings. A field that changed must have one of its events, naming the row, recorded since the
-  reading before.
-- **What the watch does:** a change with no event waits one turn, since its event may be on its way. If there is still
-  none, the watch logs a warning marked as a defect of Muxxy's, so System health lists it. Then it records
-  `change_found`, which names the table, the field, the row, its goal, its task or issue, and the events that were
-  missing. Each page that shows the row reads it again. The watch never records the missing event, because a late one
-  would count twice in a reader that keeps a record of each.
-- **What the watch cannot see:** it keeps its reading in memory, so it does not check a change made while the planner
-  restarts. It does not see a field that changed and changed back between two readings.
 
 #### What each change tells
 
@@ -5760,8 +5748,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A server stops or is removed, and a run on it starts again on another | `run_moved` | At its next timer turn, the server look removes what the run left there, once the server answers again. | Nobody. |
 | Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
-| A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: PR history, admission, announced changes, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: PR history, admission, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version, systemd watchdog. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -5804,6 +5791,21 @@ both raises an error.
   stops again at its next event.
 - **What each pass did:** `passes.statuses()` counts the turns an event started and those the timer started, and gives
   each pass's `on` or `why`. The Health page's Events part lists the planner's.
+
+### The watchdog
+
+A service can stay up and stop working. The four API services and the worker tell systemd every 30 seconds that their
+event loop still turns (`watchdog.py`). systemd ends a service that has sent no message for five minutes and starts it
+again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the service's unit file (`deploy/vm/units`).
+
+- **What the message proves:** the event loop turns, and nothing more. It goes out on the event loop, so a full thread
+  pool cannot stop it. A service whose database is down still sends it, since a restart would not help. A pass stuck in a
+  thread leaves the loop turning too, and brings no restart.
+- **Where it starts:** `cli._served` starts the pass before the service's own startup, and `worker.main` starts it before
+  the worker connects to anything. Without the socket systemd names in `NOTIFY_SOCKET`, no pass starts. That is so on a
+  laptop, on the edge and for the sandbox agent, whose unit sets no watchdog.
+- **The restart:** systemd stops the service at once, with SIGABRT. Python's `faulthandler` then writes where each thread
+  was to the journal. The worker's activities do not get the 60 seconds to finish that a deploy gives them.
 
 ### Errors and costs
 
@@ -5855,7 +5857,7 @@ both raises an error.
   The reporter keeps the final attempt number separate from the ID. A task ID in a message alone cannot
   establish that the operation blocked that task.
   `health/scheduled.py` records each check's deadline, result and failure count outside the event stream.
-  It covers event delivery, missing announcements, tracker sign-ins and security alerts. A missed check
+  It covers event delivery, tracker sign-ins and security alerts. A missed check
   supplies no result. Removing a tracker ends its schedule without erasing past runs.
   `tasks/health_impact.py` records when a fault blocks a task and when work can resume. Only services can
   read `GET /v1/tasks/health-impact`. The read includes blocked tasks even when no report identifies the fault.
@@ -6005,11 +6007,11 @@ both raises an error.
   choice. Each sweep keeps those choices (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
   The page's Events part (`GET /v1/sysadmin/health/events`, `health/event_checks.py`) says how Muxxy's own events are
   doing, a line for each check: how fast the planner's last test event came back
-  ([the events check](#event-service)), whether an event was lost in the last day, and whether each change had its
-  event ([Announced changes](#announced-changes)). A line that is not good gives the words of its newest problem and
-  links to that problem's card. Muxxy finds the problem by the file that logged it, and a dismissed one counts. While
-  the watch for changes fails, its line says why. Opened, the part lists the planner's passes: what wakes each or why no
-  event can, its turns by event and by timer, when it last ran and its last error.
+  ([the events check](#event-service)), and whether an event was lost in the last day. A line that is not good gives
+  the words of its newest problem and links to that problem's card. Muxxy finds the problem by the file that logged
+  it, and a dismissed one counts. The answer has an empty `changes` line too: a console loaded before the page dropped
+  that line still reads it. Opened, the part lists the planner's passes: what wakes each or why no event can, its
+  turns by event and by timer, when it last ran and its last error.
   Filing (`health/filing.py`): File issue on a suggested defect's card (`POST /v1/sysadmin/health/{signature}/file`),
   or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue
   type (GitHub has none), with their label, through the issue builder ([Filing an issue](#filing-an-issue)):
@@ -6653,14 +6655,21 @@ same search ("find goals about exports"), since the route's spoken entry takes `
   "A newer commit's checks took over". A send-back for review reads "Sent back for its review" when a review
   followed, and "Sent back for its checks" when none did. The card's summary heads a stopped review loop's failure
   box (`TaskFailure.tsx`).
-- **Checks on the path:** each checks step draws the workflows of its own commit, with the jobs in the order they wait
-  (`tasks/CheckFlow.tsx`), on a pull request's commit and on the merge commit. Both views draw the same picture, and on
-  a narrow screen the jobs run down the page. The Steps view reads a commit when its step is opened. The code host
-  keeps only how a commit's checks stand now, so of two steps on one commit the newest draws it (`path.ts`
-  `pictured`). An open wait draws the commit it waits on, read every few seconds. An ended step's commit is read again
-  when the task records a step, and every few seconds while one of its checks still runs. A commit that can't be read
-  leaves the step's plain card. A step where a stopped check ended the review loop keeps its commit and draws what
-  stopped. "Checks started again" names no commit and stays a plain card.
+- **Checks on the path:** each checks step can show the workflows of its own commit, with the jobs in the order they
+  wait (`tasks/CheckFlow.tsx`), on a pull request's commit and on the merge commit. The step starts closed, and so does
+  each workflow in it. Only a person opens or closes one, with the arrow beside its name. In the Diagram, the card's
+  Workflows arrow shows the workflows. In the Steps view, opening the step's line shows them. A closed workflow says how
+  its checks stand with its edge, its mark and a count by state, failures first (`countLine`). Checks that are no
+  workflow's job share one box, Other checks. An open card is as wide as its deepest open workflow, and on a narrow
+  screen the jobs run down the page. `TaskPath` keeps what is open while the Timeline tab shows, by the step's
+  commit: a round that ends while its card is open stays open as the step that ended.
+  - A commit is read while its step is open. An open step reads it again when the task records a step, and every few
+    seconds while one of its checks still runs. The step says when the read is under way, when it failed and when the
+    commit has no workflow. An open wait draws the commit it waits on from the page's own read, which its count line
+    uses.
+  - The code host keeps only how a commit's checks stand now, so of two steps on one commit the newest draws it
+    (`path.ts` `pictured`). A step where a stopped check ended the review loop keeps its commit and draws what stopped.
+    "Checks started again" names no commit and stays a plain card.
 - **Planning task:** its steps show what the run did: reading the repository, each task it drafted, the summary and
   gaps. Then come the planner's sizing, writing pass and saved plan, whose events name the planning task. Its board
   has a card for each drafted task, with its size and its words after the writing pass (`tasks/PlanningBoard.tsx`).

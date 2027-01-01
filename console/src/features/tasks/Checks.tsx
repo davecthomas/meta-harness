@@ -9,7 +9,7 @@ import { DataTable, Empty } from "../../components/ui";
 import { withBaseFailures } from "./path";
 import { WaitsOnOutside } from "../../components/Outside";
 import { duration } from "../../display";
-import { ended, endedAs, jobName, ran, replacedNote, stillGoing } from "./checkState";
+import { ended, endedAs, jobName, ran, replacedNote, stateOf, STATE_WORDS, stillGoing, type CheckState } from "./checkState";
 
 // The checks in a line, for a step or a card: "4 of 6 passed, sandbox running 2m 10s, usually about 4m". The
 // checks that stopped before they finished are named apart from those that failed, and those that fail on the
@@ -79,28 +79,27 @@ export function useChecks(taskId: string, active: boolean, again?: unknown, sha?
   return { checks, error, more, retries: retriesOf(described) };
 }
 
-// The checks on each of these commits, in their order, for the steps of a task's path whose checks have ended. Null is
-// a commit not read yet, or one whose read failed. Each is read when a part shows it and when the task records a step.
-// It is read often only while one of its checks still runs, as its last answer says.
-export function useCommitChecks(taskId: string, shas: readonly string[]): (PullChecks | null)[] {
+// The checks on each of these commits, in their order, for the steps of a task's path whose checks have ended and that
+// a person has opened. Each is read when a part shows it and when the task records a step. It is read often only while
+// one of its checks still runs, as its last answer says.
+export function useCommitChecks(taskId: string, shas: readonly string[]): ChecksRead[] {
   const described = shas.map((sha) => {
     const last = shown(api.pullChecks(taskId, false, sha, true));
     return api.pullChecks(taskId, !!last && stillGoing(last), sha, true);
   });
-  return useDataEach(described).map((read) => read.data);
+  return useDataEach(described).map(({ data, error, more }, i) => ({ checks: data, error, more, retries: retriesOf(described[i]) }));
 }
 
-// A check's state, from how it ended. held: an outside system holds the task. A check that did not pass then is
-// shown plainly, with no alarm: it runs again once the system is back. onBase: the check fails on the default
-// branch too, so it is not the change's to fix, and is shown with no alarm either. A check that stopped before it
-// finished is no failure of the change, so it raises no alarm: why it stopped is under its name.
+// The color of each state's badge. Only a failure of the change is red. A check that stopped before it finished is no
+// failure of the change, so it raises no alarm: why it stopped is under its name.
+const BADGES: Record<CheckState, string> = {
+  failed: "red", stopped: "gray", onBase: "gray", held: "gray", running: "blue", queued: "gray", passed: "teal", skipped: "teal",
+};
+
+// A check's state (checkState.ts stateOf).
 function StateBadge({ check, held, onBase }: { check: PullCheck; held: boolean; onBase: boolean }) {
-  if (!ended(check)) return <Badge variant="light" color={check.status === "queued" ? "gray" : "blue"} tt="none">{check.status === "queued" ? "Waiting to start" : "Running"}</Badge>;
-  const how = endedAs(check);
-  if (how === "passed") return <Badge variant="light" color="teal" tt="none">{check.skipped ? "Skipped" : "Passed"}</Badge>;
-  if (onBase) return <Badge variant="light" color="gray" tt="none">Fails on the default branch too</Badge>;
-  if (held) return <Badge variant="light" color="gray" tt="none">Did not pass</Badge>;
-  return how === "failed" ? <Badge variant="light" color="red" tt="none">Failed</Badge> : <Badge variant="light" color="gray" tt="none">Stopped</Badge>;
+  const state = stateOf(check, held, onBase);
+  return <Badge variant="light" color={BADGES[state]} tt="none">{STATE_WORDS[state]}</Badge>;
 }
 
 // The time of the check that will finish last, counted as the task's path counts a step that is still going.

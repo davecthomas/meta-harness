@@ -1,5 +1,5 @@
-"""The Health page's Events part: whether events arrive, whether any was lost, whether each change had one, and what
-each pass did (health/event_checks.py)."""
+"""The Health page's Events part: whether events arrive, whether any was lost, and what each pass did
+(health/event_checks.py)."""
 
 import logging
 import time
@@ -8,13 +8,14 @@ from datetime import UTC, datetime, timedelta
 from types import ModuleType
 from typing import Any
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, passes, problems, signals
 from meta_harness.costs import autoscale
-from meta_harness.events import announced, client as event_client, following
-from meta_harness.health import event_checks
+from meta_harness.events import client as event_client, following
+from meta_harness.health import decisions, event_checks
 
 from .test_health_api import ROOT, _as, client  # noqa: F401
 from .test_planner import migrated  # noqa: F401
@@ -51,30 +52,33 @@ def _problem(signature: str, path: str, message: str, ago: timedelta = timedelta
     return seen.isoformat()
 
 
-def _watched(at: float, error: str = "") -> None:
-    """The watch for changes with no event has ended a turn, at this time."""
-    status = passes.status(event_checks.WATCH)
-    status.last_started, status.last_ended = at - 1, at
-    status.last_error, status.failing = error, int(bool(error))
-
-
 def test_each_line_is_good_while_its_check_finds_nothing(
     client: TestClient,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = datetime.now(UTC)
     monkeypatch.setattr(following, "_checked", following.Check(now, 0.31))
-    _watched(now.timestamp())
     found = _read(client)
     assert found["arrival"] == {"good": True, "at": now.isoformat(), "seconds": 0.31, "says": "", "signature": ""}
     assert found["loss"] == {"good": True, "at": None, "says": "", "signature": ""}
-    assert found["changes"] == {"good": True, "at": now.isoformat(), "says": "", "signature": ""}
+
+
+@pytest.mark.parametrize("live", ["legacy", decisions.GENERATION])
+def test_the_answer_keeps_a_changes_line_for_a_console_from_before_the_watch_was_removed(
+    conn: psycopg.Connection, live: str
+) -> None:
+    """Without the line, a console loaded before this change goes blank on the Health page: it reads `good` of it. A
+    deploy moves the planner before the console, so a page loaded in between is such a console too."""
+    with conn.transaction(force_rollback=True):
+        conn.execute("UPDATE planner.health_generation SET live = %s", (live,))
+        found = event_checks.read(conn)
+    assert found.keys() == {"arrival", "loss", "changes", "passes"}
+    assert found["changes"] == {"good": None, "at": None, "says": "", "signature": ""}
 
 
 def test_a_line_whose_check_has_not_answered_yet_is_neither(client: TestClient) -> None:  # noqa: F811
     found = _read(client)
     assert (found["arrival"]["good"], found["arrival"]["seconds"], found["arrival"]["at"]) == (None, None, None)
-    assert (found["changes"]["good"], found["changes"]["at"]) == (None, None)
 
 
 def test_an_event_that_did_not_come_back_gives_its_problem_and_its_card(
@@ -112,31 +116,16 @@ def test_a_lost_event_of_the_last_day_gives_its_problem_and_its_card(client: Tes
     assert _read(client)["loss"] == {"good": False, "at": seen, "says": LOST, "signature": "sig-lost"}
 
 
-def test_a_change_with_no_event_gives_its_problem_and_its_card(client: TestClient) -> None:  # noqa: F811
-    _watched(time.time())
-    said = "tasks.task.status of t-1 changed and none of its events came: task_status_changed"
-    seen = _problem("sig-change", event_checks.CHANGES, said)
-    assert _read(client)["changes"] == {"good": False, "at": seen, "says": said, "signature": "sig-change"}
-
-
-def test_a_watch_whose_turns_fail_cannot_tell_and_says_why(client: TestClient) -> None:  # noqa: F811
-    _watched(time.time(), "the event service did not answer")
-    line = _read(client)["changes"]
-    assert (line["good"], line["signature"]) == (None, "")
-    assert line["says"] == "The planner could not look for changes with no event: the event service did not answer"
-
-
 @pytest.mark.parametrize(
     ("module", "path"),
-    [(following, event_checks.ARRIVAL), (event_client, event_checks.LOSS), (announced, event_checks.CHANGES)],
+    [(following, event_checks.ARRIVAL), (event_client, event_checks.LOSS)],
 )
 def test_each_check_is_known_by_the_file_system_health_keeps_for_what_it_logs(module: ModuleType, path: str) -> None:
     record = logging.LogRecord("x", logging.ERROR, str(module.__file__), 1, "m", (), None)
     assert problems.where(record) == path
 
 
-def test_the_watch_is_a_pass_of_the_planner() -> None:
-    assert event_checks.WATCH in signals.passes_declared()
+def test_each_pass_with_another_name_on_the_page_is_one_a_service_starts() -> None:
     assert event_checks.NAMES.keys() <= signals.passes_declared().keys()
 
 

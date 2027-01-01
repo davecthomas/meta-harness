@@ -1648,6 +1648,22 @@ def test_only_the_units_that_run_containers_run_as_the_docker_user():
     assert "grep -qx docker" in boot, "a boot stops when mh-svc is in the docker group"
 
 
+def test_systemd_restarts_only_the_services_that_tell_it_their_event_loop_turns():
+    """systemd would end any other unit after five minutes, however well it runs: only these five send the message
+    (src/meta_harness/watchdog.py)."""
+    from meta_harness import watchdog
+
+    limits = {}
+    for unit in UNITS.iterdir():
+        lines = unit.read_text().splitlines()
+        if named := [line for line in lines if line.startswith("WatchdogSec")]:
+            limits[unit.name] = named
+            assert "Restart=always" in lines, f"{unit.name} would stay stopped"
+    watched = ("mh-planner@", "mh-tasks@", "mh-scheduler@", "mh-events@", "mh-worker")
+    assert limits == {f"{name}.service": ["WatchdogSec=300"] for name in watched}
+    assert watchdog.TELL_SECONDS == 30, "ten messages fit in the limit, so a few lost ones end nothing"
+
+
 def test_nothing_starts_the_sandbox_agent_on_the_main_server():
     """A deploy copies every unit file to the main server, where the worker uses Docker itself. The agent is for a
     server that holds only task sandboxes, and that server's own boot starts it."""

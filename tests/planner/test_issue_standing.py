@@ -309,7 +309,7 @@ def test_the_stuck_check_says_nobody_moves_one_issue_while_the_rest_of_its_goal_
 # Each file that reads what holds an issue, and what for. What moves the issue next, whether anything does and what its
 # card says are issue_standing.py's to answer: a file here reads the hold to write it, to lift it or to announce it.
 HOLD_READERS = {
-    "events/announced.py": "announces a hold that changed",
+    "events/announced.py": "names the event that announces a hold that changed",
     "events/types.py": "the schema of that event",
     "planner/actions.py": "the need, the words and the buttons for each kind of hold (LIFTS), which the standing names",
     "planner/aside.py": "which holds a goal that asks nobody goes on without",

@@ -472,7 +472,7 @@ Run again gives them work that is not theirs.
 | A split is under way | No step is offered, Cancel included, and no start is accepted. Undo split is the one exception (see A split). |
 | The Task Manager has not looked since the task stopped | The page shows the stop and no steps until it has, as `moves.behind` does today. |
 | A cause the running code does not know, during a deploy | It is `unknown`. |
-| An event is lost or late | The timer's turn finds the change. A lost event for an announced column is also logged as Muxxy's defect, and `change_found` tells the pages. |
+| An event is lost or late | The timer's turn finds the change. |
 | A key is saved before the press on Add a model key is noted | The press's own event wakes the Task Manager. It finds the condition over and starts the task. |
 | A person edits the issue while a run is going | The run keeps its text. The stop holds that text's hash, so the edit counts as a change after it. |
 

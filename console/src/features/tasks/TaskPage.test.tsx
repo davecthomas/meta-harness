@@ -46,6 +46,11 @@ function open(task: object | (() => object), events: object[] = [], other: (url:
   );
 }
 
+// Opens the one checks step of the diagram, and the one workflow in it.
+async function openWorkflow() {
+  fireEvent.click(await screen.findByRole("button", { name: "Workflows" }));
+  fireEvent.click(within(await screen.findByTestId("flow-closed-ci.yml")).getByRole("button"));
+}
 const retries = () => screen.queryAllByRole("button", { name: /^Retry/ });
 const times = (text: string) => (document.body.textContent ?? "").split(text).length - 1;
 
@@ -275,7 +280,8 @@ test("a job with no log opens its row, and the page does not then scroll the tab
     ], (url) => url.startsWith("/v1/pulls/t/checks")
       ? Promise.resolve(new Response(JSON.stringify(checks), { status: 200, headers: { "Content-Type": "application/json" } }))
       : null);
-    const job = await screen.findByTestId("flow-scan");
+    await openWorkflow();
+    const job = screen.getByTestId("flow-scan");
     scroll.mockClear();
     fireEvent.click(job);
     await screen.findByTestId("check-scan");
@@ -306,7 +312,8 @@ test("a job with no log on an earlier commit lands on the Checks tab at that com
     asked.push(url);
     return Promise.resolve(new Response(JSON.stringify(checks(new URL(url, "http://muxxy").searchParams.get("sha") ?? "c2")), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
-  fireEvent.click(await screen.findByTestId("flow-scan"));
+  await openWorkflow();
+  fireEvent.click(screen.getByTestId("flow-scan"));
   await screen.findByTestId("check-scan");
   expect(screen.getByTestId("checks-summary").textContent).toContain("pull request #9's earlier commit, c1");
   expect(new Set(asked)).toEqual(new Set(["/v1/pulls/t/checks?sha=c1"]));

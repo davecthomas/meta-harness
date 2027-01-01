@@ -1,5 +1,4 @@
 import type { Need } from "../goals/needActions";
-import { HEALTH_PACE } from "../admin/api";
 import { listed, read, send, shows } from "../../client";
 import type { Served } from "../../said";
 import type { InformItem, ServerNeed } from "./needsYou";
@@ -64,10 +63,11 @@ export interface SuggestedAction extends Omit<GoalAction, "action"> {
 export type NeedsServed = { needs: ServerNeed[]; waiting?: ServerNeed[]; informs?: InformItem[] };
 
 // The planner serves what needs the operator and, apart, what an outside system holds (needs.py): the console
-// sorts nothing itself. Read in view or not, since a new item notifies the person.
+// sorts nothing itself. Read in view or not, since a new item notifies the person. Every change to the list is an
+// event that names the needs, or a change of configuration, which System health's needs read. So it has no pace.
 const NEEDS = read<NeedsServed>(
   "/v1/needs",
-  { on: ["needs", "config"], always: true, every: HEALTH_PACE },
+  { on: ["needs", "config"], always: true },
   (r: NeedsServed) => ({ needs: listed<ServerNeed>(r, "needs"), waiting: r.waiting ?? [], informs: r.informs ?? [] }),
 );
 

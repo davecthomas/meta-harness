@@ -1905,6 +1905,9 @@ def create_app(
             await asyncio.to_thread(intake.begin)
             await asyncio.to_thread(end_orphaned_approvals)
             await resume_approvals()
+            # No pass runs this check, so System health stops expecting it. Only now: a planner of an earlier release
+            # runs it until it stops, and a run puts the check back (scheduled.Check.start).
+            await asyncio.to_thread(announced.CHECK.retire)
 
         async def own_work() -> None:
             """The planner's own passes, in the copy that leads. Each pass is named, and a turn that fails is recorded
@@ -1943,8 +1946,6 @@ def create_app(
                         "issue_reopened",
                         "base_check_ran",
                         "goal_met",
-                        # A change the watch found with no event of its own (events/announced.py).
-                        "change_found",
                         passes.On("goal_changed", wakes.status_changed),
                     ),
                     # The timer's turn goes over every goal, a few seconds each, and a turn may wait most of a minute
@@ -2002,15 +2003,6 @@ def create_app(
             )
             started.append(activity_changes.start(events))
             started.append(pull_history.start(app.state.pool, events))
-            # Each change to what pages and passes act on that no event said, found and told (events/announced.py).
-            started.append(
-                passes.every(
-                    announced.CHECK.name,
-                    announced.CHECK.seconds,
-                    lambda: announced.check(events),
-                    why="It finds a change no event said.",
-                )
-            )
             sized = passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events))
             started.append(sized)
             # The servers for task sandboxes: how many the work needs, and the ask for them. A saved setting wakes it, and
@@ -2045,7 +2037,6 @@ def create_app(
                             "user_key_set",
                             "github_connected",
                             "user_role_changed",
-                            "change_found",
                             passes.On("kill_switch_changed", wakes.switch_changed),
                             passes.On("outside_observed", outside.changed),
                             passes.On("goal_changed", wakes.moves_tasks),
