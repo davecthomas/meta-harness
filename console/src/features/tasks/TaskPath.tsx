@@ -331,14 +331,18 @@ export function TaskPath(props: { taskId: string; waits?: { title: string; detai
       // The choice holds for this page only.
     }
   };
-  // What a person opened: the checks steps' cards in the diagram, by the step's key, and in each step its workflow
-  // boxes. The path keeps both because a stage is as wide as what is open in it. Only a person opens or closes one.
+  // What a person opened: the checks steps' cards in the diagram, and in each step its workflow boxes, both by the
+  // step's commit (foldKey). The path keeps both because a stage is as wide as what is open in it. Only a person
+  // opens or closes one.
   const [cards, setCards] = useState<ReadonlySet<string>>(NONE);
   const [opened, setOpened] = useState<Readonly<Record<string, ReadonlySet<string>>>>({});
   // The commits the checks steps draw. Each view reads one only while its step is open.
   const waiting = path.find(waitsForChecks);
   const commits = pictured(path, waiting ? props.checks?.sha : undefined);
-  const openCommits = view === "diagram" ? [...commits].filter(([key]) => cards.has(key)) : [];
+  // What a step's open card and boxes are kept under: its commit. A round that ends while a person watches it open is
+  // another step on the same commit, and it stays as they left it.
+  const foldKey = (s: Step): string => (s === waiting ? props.checks?.sha : commits.get(s.key)) ?? s.key;
+  const openCommits = view === "diagram" ? [...commits].filter(([, sha]) => cards.has(sha)) : [];
   const read = useCommitChecks(props.taskId, openCommits.map(([, sha]) => sha));
   // What each checks step draws from, by the step's key. The step still waiting draws from the page's own read, which
   // the page makes for its count line, once that names a workflow.
@@ -381,13 +385,13 @@ export function TaskPath(props: { taskId: string; waits?: { title: string; detai
   };
   const drawing: Drawing = {
     now, held: !!props.system, stacked: narrow, onShowRow: props.onShowRow,
-    opened: (s) => opened[s.key] ?? NONE,
-    onToggle: (s, box) => setOpened((all) => ({ ...all, [s.key]: toggled(all[s.key] ?? NONE, box) })),
+    opened: (s) => opened[foldKey(s)] ?? NONE,
+    onToggle: (s, box) => setOpened((all) => ({ ...all, [foldKey(s)]: toggled(all[foldKey(s)] ?? NONE, box) })),
   };
   const card = (s: Step) => (
     <StepCard
-      key={s.key} {...drawing} step={s} planner={props.planner} checks={shownChecks} read={reads.get(s.key)} open={cards.has(s.key)}
-      onFold={() => setCards((all) => toggled(all, s.key))} picked={picked === s.key} onPick={() => pick(s)}
+      key={s.key} {...drawing} step={s} planner={props.planner} checks={shownChecks} read={reads.get(s.key)} open={cards.has(foldKey(s))}
+      onFold={() => setCards((all) => toggled(all, foldKey(s)))} picked={picked === s.key} onPick={() => pick(s)}
     />
   );
   // The same picture for the Steps view, under the checks step a person opens.
@@ -400,7 +404,7 @@ export function TaskPath(props: { taskId: string; waits?: { title: string; detai
   // before its read answers. A card keeps its own width in a stage that another step's picture widened, so a closed
   // card is not stretched across the jobs of a neighbor.
   const widthOf = (s: Step): number => {
-    const drawn = cards.has(s.key) ? reads.get(s.key) : undefined;
+    const drawn = cards.has(foldKey(s)) ? reads.get(s.key) : undefined;
     return drawn ? Math.max(WIDE, pictureWidth(drawn.checks ?? null, drawing.opened(s))) : WIDE;
   };
   // A stage is as wide as the widest card in it.

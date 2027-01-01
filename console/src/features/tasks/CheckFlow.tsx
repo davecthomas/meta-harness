@@ -94,8 +94,9 @@ export function pictureWidth(checks: PullChecks | null, opened: ReadonlySet<stri
 }
 
 // The row that opens and closes a part of the picture, its arrow first. What it opens is drawn under it, outside the
-// row, since a job's box is a control of its own.
-export function FoldRow({ open, onToggle, children }: { open: boolean; onToggle: () => void; children: ReactNode }) {
+// row, since a job's box is a control of its own. under: what a closed part says of itself, inside the control, so a
+// click anywhere on a closed box opens it.
+export function FoldRow({ open, onToggle, children, under }: { open: boolean; onToggle: () => void; children: ReactNode; under?: ReactNode }) {
   const Arrow = open ? IconChevronDown : IconChevronRight;
   return (
     <UnstyledButton onClick={onToggle} w="100%" aria-expanded={open}>
@@ -103,6 +104,7 @@ export function FoldRow({ open, onToggle, children }: { open: boolean; onToggle:
         <Arrow size={14} style={{ flexShrink: 0, marginTop: 3 }} aria-hidden />
         {children}
       </Group>
+      {under}
     </UnstyledButton>
   );
 }
@@ -204,11 +206,11 @@ function CheckBox({ id, name, nodes, held, onBase, opened, onToggle, testId, chi
   return (
     <Branch>
       <Frame edge={shown.edge} dashed={shown.dashed} testId={testId}>
-        <FoldRow open={open} onToggle={() => onToggle(id)}>
+        <FoldRow open={open} onToggle={() => onToggle(id)} under={!open && <Text size="xs" c="dimmed">{countLine(nodes.map((node) => node.check), held, onBase)}</Text>}>
           {shown.mark}
           <Text size="sm" fw={700} style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{name}</Text>
         </FoldRow>
-        {open ? <div style={{ marginTop: 8 }}>{children}</div> : <Text size="xs" c="dimmed">{countLine(nodes.map((node) => node.check), held, onBase)}</Text>}
+        {open && <div style={{ marginTop: 8 }}>{children}</div>}
       </Frame>
     </Branch>
   );

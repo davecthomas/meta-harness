@@ -6659,7 +6659,8 @@ same search ("find goals about exports"), since the route's spoken entry takes `
   Workflows arrow shows the workflows. In the Steps view, opening the step's line shows them. A closed workflow says how
   its checks stand with its edge, its mark and a count by state, failures first (`countLine`). Checks that are no
   workflow's job share one box, Other checks. An open card is as wide as its deepest open workflow, and on a narrow
-  screen the jobs run down the page. `TaskPath` keeps what is open while the Timeline tab shows.
+  screen the jobs run down the page. `TaskPath` keeps what is open while the Timeline tab shows, by the step's
+  commit: a round that ends while its card is open stays open as the step that ended.
   - A commit is read while its step is open. An open step reads it again when the task records a step, and every few
     seconds while one of its checks still runs. The step says when the read is under way, when it failed and when the
     commit has no workflow. An open wait draws the commit it waits on from the page's own read, which its count line

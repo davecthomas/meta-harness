@@ -655,6 +655,22 @@ test("as the checks a step waits for change, no workflow opens or closes by itse
   expect(stages()).toEqual([CARD, CARD, TWO, CARD, CARD]);
 });
 
+test("a round of checks that ends while its card is open stays open as the step that ended, with the workflow a person opened", async () => {
+  serve({ c1: FAILED, c2: commit("c2") });
+  const page = show({ checks: { ...commit("c2", { browser: RUNNING }), state: "pending", passed: 2 }, events: WAITING() });
+  fireEvent.click(cardArrow(WAITS));
+  fireEvent.click(boxArrow(screen.getByTestId("flow-closed-ci.yml")));
+  // The checks pass: the step that waited is gone, and the step that ended names the same commit.
+  page.again({ checks: commit("c2"), events: [...WAITING(), ev("pull_request_checks", 9, { state: "passed", failed: [], head_sha: "c2" })] });
+  expect(expanded(cardArrow("Checks passed"))).toBe("true");
+  const picture = await within(cardOf("Checks passed")).findByTestId("check-flows");
+  expect(within(picture).getByTestId("flow-open-ci.yml")).toBeTruthy();
+  expect(within(picture).getByTestId("flow-closed-lint.yml")).toBeTruthy();
+  expect(stages()).toEqual([CARD, CARD, TWO, CARD, CARD]);
+  // The earlier round on another commit was never opened.
+  expect(expanded(cardArrow("Checks failed"))).toBe("false");
+});
+
 for (const view of ["diagram", "list"] as const) {
   test(`${view}: a check still going on a finished task's commit counts its time by the second`, async () => {
     localStorage.setItem("mh:task-steps-view", view);
