@@ -16,7 +16,7 @@ import { KeyNumbers } from "./KeyNumbers";
 import { RecordsStart } from "./RecordsStart";
 import { CostChart } from "./CostChart";
 import { seriesColor } from "../../components/SeriesChart";
-import { cssPercent, dateRange, dateTimeWithZone, money, percentChange, share } from "../../display";
+import { cssPercent, dateRange, dateTimeWithZone, daysInWords, money, percentChange, share } from "../../display";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { Notice } from "../../components/Notice";
 
@@ -131,23 +131,53 @@ export function costLabel(key: string, costs: Pick<Costs, "labels" | "group_by">
   return key;
 }
 
+// What a filter's value is called, as its control and the page title show it.
+export function filterValueName(name: CostFilter, value: string, costs: Pick<Costs, "labels">, category: Category): string {
+  if (name === "outcome") return OUTCOME_NAMES[value] ?? value;
+  return costs.labels[value] ?? (name === "kind" && category !== "cloud" ? (NAMES[value] ?? value) : value);
+}
+
+// The filters in a title, after the days: the first two by name and value, the rest counted. A filter with
+// several values says how many. Empty until every value's name is known (costs not yet read).
+export function filtersInWords(
+  offered: { name: CostFilter; label: string }[],
+  filters: Record<string, string>,
+  costs: Pick<Costs, "labels"> | undefined,
+  category: Category,
+): string {
+  const set = offered.filter((f) => filters[f.name]);
+  if (!set.length || !costs) return "";
+  const parts = set.slice(0, 2).map((f) => {
+    const values = filters[f.name].split(",").filter(Boolean);
+    return `${f.label}: ${values.length > 1 ? `${values.length} chosen` : filterValueName(f.name, values[0], costs, category)}`;
+  });
+  if (set.length > 2) parts.push(`${set.length - 2} more ${set.length === 3 ? "filter" : "filters"}`);
+  return ` (${parts.join("; ")})`;
+}
+
 // Performance: the AI costs of the work, with the key numbers and the goals' costs.
 // The cloud bill is the deployment's, so it is on the sysadmin's Costs page, with every user's AI cost.
 export function PerformancePage() {
   usePageTitle("Performance");
   return (
     <>
-      <PageHeader title="Performance" />
       <CostExplorer
         fixed="ai"
+        // The title names the days and filters in view, so a screenshot says what the numbers cover.
+        header={(title) => <PageHeader title={`Muxxy Performance ${title}`} />}
         // Everyone, since it explains the figures they see: a regular user's first record is their own.
         beside={(span) => <RecordsStart from={span.from} to={span.to} />}
         // Under the filters, so the time in view is plainly theirs too. Everyone sees them: the two reads hold a
         // regular user to their own goals, and `own` only changes the words.
-        between={(span, own) => (
+        between={(span, own, _category, filtered) => (
           <>
+            {filtered && (
+              <Text size="sm" c="dimmed" mb="xs" data-testid="filters-note">
+                The filters change only the costs further down. They do not change these numbers or Goal Cost Composition.
+              </Text>
+            )}
             <KeyNumbers from={span.from} to={span.to} own={own} />
-            <GoalCosts from={span.from} to={span.to} />
+            <GoalCosts from={span.from} to={span.to} words={span.words} />
           </>
         )}
       />
@@ -162,8 +192,10 @@ export function PerformancePage() {
 // the bottom of the page, each for the range and the category they set. byUser: a picker of the registered users
 // beside the category, whose pick narrows every figure to that user's work. The cloud bill belongs to no user, so a
 // picked user's costs are AI costs, and the picker stands in for the User filter.
-type Slot = (span: { from: string; to: string }, own: boolean, category: Category) => React.ReactNode;
-export function CostExplorer({ fixed, between, beside, after, byUser = false }: { fixed?: "ai" | "cloud"; beside?: (span: { from: string; to: string }, own: boolean) => React.ReactNode; between?: Slot; after?: Slot; byUser?: boolean }) {
+// The span also carries the days in words, for a heading. filtered: whether any filter is set.
+type Span = { from: string; to: string; words: string };
+type Slot = (span: Span, own: boolean, category: Category, filtered: boolean) => React.ReactNode;
+export function CostExplorer({ fixed, header, between, beside, after, byUser = false }: { fixed?: "ai" | "cloud"; header?: (title: string) => React.ReactNode; beside?: (span: Span, own: boolean) => React.ReactNode; between?: Slot; after?: Slot; byUser?: boolean }) {
   const [params, setParams] = useSearchParams();
   // The last 7 days unless the URL names another range: the week is what an owner looks at first.
   const range = params.get("range") ?? DEFAULT_RANGE;
@@ -180,13 +212,15 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   const breakdown = breakdowns.find((b) => b.value === params.get("by")) ?? breakdowns[0];
   const by = breakdown.value;
   const custom = range === "custom";
-  const span = useMemo(
+  const found = useMemo(
     () =>
       custom
         ? { from: params.get("from") ?? rangeDays(Number(DEFAULT_RANGE)).from, to: params.get("to") ?? rangeDays(Number(DEFAULT_RANGE)).to }
         : rangeDays(Number(range) || Number(DEFAULT_RANGE)),
     [custom, range, params],
   );
+  const words = daysInWords(custom ? null : Number(range) || Number(DEFAULT_RANGE), found.from, found.to);
+  const span = useMemo(() => ({ ...found, words }), [found, words]);
   // Only the category's own filters apply: one left in the URL from another category would hide its costs.
   const filters = useMemo(
     () => Object.fromEntries(offered.flatMap((f) => (params.get(f.name) ? [[f.name, params.get(f.name)!]] : []))),
@@ -203,7 +237,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   const source = SOURCE_OF[category];
   // A new range or filter keeps the last answer on screen until its own lands, so the page does not drop to a
   // loader, and `own` stays what the last answer said: the admin's parts below do not mount and read for a moment.
-  const { data: costs, error, refreshing } = useData(api.costs({ ...span, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}), ...(user ? { operator: user } : {}) }), { keep: true });
+  const { data: costs, error, refreshing } = useData(api.costs({ ...found, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}), ...(user ? { operator: user } : {}) }), { keep: true });
   const own = costs?.scope === "own";
   // The series the person hid with their legend chips, from the URL's comma-separated list. They belong to the
   // breakdown in view, so a new breakdown or category clears them.
@@ -242,6 +276,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
 
   return (
     <>
+      {header?.(`${words}${filtersInWords(offered, filters, costs ?? undefined, category)}`)}
       <ErrorAlert error={error} />
       {own && (
         <Notice tone="info" mb="md" data-testid="own-scope">
@@ -268,7 +303,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
               />
             )}
             <SideScroll chosen={range}>
-              <SegmentedControl size="xs" aria-label="Range" value={range} onChange={(v) => set({ range: v, ...(v === "custom" ? span : { from: null, to: null }) })} data={RANGES} />
+              <SegmentedControl size="xs" aria-label="Range" value={range} onChange={(v) => set({ range: v, ...(v === "custom" ? found : { from: null, to: null }) })} data={RANGES} />
             </SideScroll>
             {beside?.(span, own)}
             {custom && (
@@ -311,10 +346,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
                     w={phone ? "100%" : FILTER_WIDTH}
                     data={[...new Set([...(costs.choices[f.name] ?? []), ...(filters[f.name] ?? "").split(",").filter(Boolean)])].map((value) => ({
                       value,
-                      label:
-                        f.name === "outcome"
-                          ? (OUTCOME_NAMES[value] ?? value)
-                          : (costs.labels[value] ?? (f.name === "kind" && category !== "cloud" ? (NAMES[value] ?? value) : value)),
+                      label: filterValueName(f.name, value, costs, category),
                     }))}
                     value={(filters[f.name] ?? "").split(",").filter(Boolean)}
                     onChange={(values) => set({ [f.name]: values.join(",") || null })}
@@ -324,7 +356,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
         </Stack>
       </Paper>
 
-      {between?.(span, own, category)}
+      {between?.(span, own, category, setCount > 0)}
 
       {!costs && !error && <Center h={240}><Loader /></Center>}
       {costs && unread && (
@@ -467,7 +499,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
           )}
         </>
       )}
-      {after?.(span, own, category)}
+      {after?.(span, own, category, setCount > 0)}
     </>
   );
 }

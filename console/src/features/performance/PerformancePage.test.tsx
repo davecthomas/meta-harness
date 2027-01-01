@@ -90,7 +90,7 @@ test("the axis steps are round, a range ends today, and a series keeps its color
 
 test("the page says what the work costs, under the old name nowhere", async () => {
   show(COSTS);
-  expect(await screen.findByRole("heading", { name: "Performance" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "Muxxy Performance Over the Past 7 Days" })).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/meta-harness/i);
 });
 
@@ -331,7 +331,7 @@ test("the key numbers are large, each a median and an average, for the days in v
   expect(screen.getByTestId("tries-to-green").textContent).toContain("1.4average");
   expect(screen.getByTestId("first-try-green").textContent).toContain("67%");
   expect(screen.getByTestId("first-try-green").textContent).toContain("6 of 9 merged tasks");
-  expect(screen.getByRole("heading", { name: "Performance" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Muxxy Performance Over the Past 7 Days" })).toBeTruthy();
 });
 
 test("a time with nothing finished says so in each number", async () => {
@@ -528,4 +528,23 @@ test("the cost per active user tile says when no one worked on a goal, and expla
   expect(stats.textContent).toContain("Cost per active user per day–No one worked on a goal in these days");
   fireEvent.mouseEnter(within(stats).getByRole("button", { name: "About Cost per active user per day" }));
   expect(await screen.findByText(/The total divided by the days each user worked on a goal\. A user worked/)).toBeTruthy();
+});
+
+test("the title and the Goal Cost Composition heading name the days, and the title names the filters", async () => {
+  show(COSTS, "/performance?range=90&kind=review&outcome=merged&model=a,b,c");
+  expect(await screen.findByRole("heading", { level: 1, name: "Muxxy Performance Over the Past 90 Days (Model: 3 chosen; Run type: Reviews; 1 more filter)" })).toBeTruthy();
+  expect((await screen.findByTestId("goal-costs")).textContent).toContain("Goal Cost Composition Over the Past 90 Days");
+  expect(screen.getByTestId("goal-costs").textContent).not.toContain("Run type");
+  expect(screen.getByTestId("filters-note").textContent).toContain("The filters change only the costs further down.");
+});
+
+test("a custom range names its dates, one day names the day, and no filter shows no note", async () => {
+  show(COSTS, "/performance?range=custom&from=2026-12-20&to=2026-12-20");
+  expect(await screen.findByRole("heading", { level: 1, name: "Muxxy Performance on Dec 20, 2026" })).toBeTruthy();
+  expect(screen.queryByTestId("filters-note")).toBeNull();
+});
+
+test("a custom range of several days says from and to", async () => {
+  show(COSTS, "/performance?range=custom&from=2026-12-01&to=2026-12-20");
+  expect(await screen.findByRole("heading", { level: 1, name: "Muxxy Performance From Dec 1, 2026 to Dec 20, 2026" })).toBeTruthy();
 });
