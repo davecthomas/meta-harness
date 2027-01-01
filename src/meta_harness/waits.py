@@ -59,9 +59,6 @@ ISSUE_HOLDS = {
     "copy": Ends(events=("issue_dropped", *_RUN), person="removes the copy, or presses Run it too"),
     "after_plan": Ends(person="has the goal planned again", asked="whether the goal's approved plan covers the issue"),
     "size": Ends(events=_RUN, person="presses Split, or Run as one task"),
-    "gaps": Ends(
-        person="edits the issue to add what it lacks", asked="whether the goal's approved plan covers the issue"
-    ),
     # Muxxy closes the issue once each of its parts is closed.
     "split": Ends(events=("issue_closed",), asked="whether each part is closed"),
     "by_plan": Ends(events=("issue_closed",), asked="whether each part is closed"),

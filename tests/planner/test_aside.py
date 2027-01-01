@@ -137,13 +137,10 @@ async def test_an_issue_set_aside_does_not_keep_the_goal_open_by_its_label(store
     assert result.met
 
 
-def test_a_large_issue_muxxy_could_not_split_is_set_aside_and_one_it_could_not_make_ready_waits_for_its_plan():
+def test_a_large_issue_muxxy_could_not_split_is_set_aside_only_in_a_goal_that_asks_nobody():
     large = "it is too large for one run, and Muxxy could not split it: no parts. Press Split, or Run as one task"
     assert aside.why(_link(held_reason=large, held_kind="size"), None, YOLO) == large
-    gaps = "Muxxy could not fill in what it lacks: busy. It tries again at 10:20 UTC, or you can add it yourself"
-    assert aside.why(_link(held_reason=gaps, held_kind="gaps"), None, YOLO) is None, "the next sweep has it planned"
-    for kind, reason in (("size", large), ("gaps", gaps)):
-        assert aside.why(_link(held_reason=reason, held_kind=kind), None, {"autonomy": "standard"}) is None
+    assert aside.why(_link(held_reason=large, held_kind="size"), None, {"autonomy": "standard"}) is None
 
 
 async def test_a_set_aside_task_that_is_at_work_again_keeps_the_goal_open(store):  # noqa: F811

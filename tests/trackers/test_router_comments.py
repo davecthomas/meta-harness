@@ -106,7 +106,6 @@ def test_a_reason_saved_while_skipped_is_posted_once(monkeypatch):
     ("kind", "first", "then"),
     [
         ("size", "Muxxy could not split it: busy. It tries again at 10:20 UTC", "Muxxy could not split it, 2 tries made"),
-        ("gaps", "Muxxy could not size it. It tries again at 10:20 UTC", "Muxxy could not size it. It tries again at 10:40 UTC"),
         ("outside", "GitHub did not answer", "GitHub did not answer: 503"),
         ("plan_problem", "Muxxy could not plan it: it waits on A", "Muxxy could not plan it: it waits on B"),
     ],

@@ -13,7 +13,6 @@ ACTIVE = {"id": "g-1", "status": "active", "label": "mh:x", "autonomy": "standar
 # What a sweep records for each kind (planner/sweep.py, planner/taking_in.py, store.py).
 REASONS = {
     "size": "it is too large for one run, and Muxxy could not split it: busy. Press Split, or Run as one task",
-    "gaps": "Muxxy could not fill in what it lacks: busy. It tries again at 10:20 UTC, or you can add it yourself",
     "access": (
         "it changes .github/workflows/ci.yml, and Muxxy may not change a workflow file: dave@example.com's GitHub "
         "connection was made without that permission. Press Reconnect GitHub in Settings"
@@ -29,9 +28,10 @@ REASONS = {
     "person": "Needs a person: grant the GitHub App the code scanning permission.",
     "plan_problem": 'Muxxy could not plan it: "Fix the login page" waits on something that isn\'t in the plan.',
 }
-# A person's answer lifts these: each gets one need, about the issue, with the action that lifts it. Muxxy lifts the
-# rest itself, or no answer of a person's does (gaps, which an earlier release wrote: the next sweep holds the issue for
-# a plan instead).
+# The kinds only an event of an earlier release names. No issue is held so now, and Overview's activity still says them.
+PAST = {"gaps"}
+# A person's answer lifts these: each gets one need, about the issue, with the action that lifts it. No answer of a
+# person's lifts the rest.
 ASKED = {
     "size": "split_or_run",
     "reread": "read_then_run",
@@ -58,7 +58,7 @@ def _held(kind: str, ref: str = "mh:i-1") -> dict:
 
 def test_each_kind_of_hold_maps_to_what_lifts_it_and_a_new_kind_with_none_fails():
     assert set(actions.LIFTS) == set(failures.HOLDS), "a hold with no action that lifts it, or one no sweep records"
-    assert set(said.HELD) == set(failures.HOLDS), "a hold with no sentence"
+    assert set(said.HELD) - PAST == set(failures.HOLDS), "a hold with no sentence"
     for kind, lift in actions.LIFTS.items():
         assert lift in actions.LIFT_BUTTONS, (kind, lift)
         assert lift == "" or lift in actions.STATE_ACTIONS or lift == "grant_github", (kind, lift)
@@ -107,7 +107,7 @@ def test_no_button_offers_what_the_hold_refuses(kind):
     assert len(buttons) == len(set(buttons)), "each button once"
     if kind != "size":
         assert "split" not in buttons, f"{kind}: splitting does not lift it"
-    if kind in ("access", "outside", "gaps", "no_repo", "split", "by_plan"):
+    if kind in ("access", "outside", "no_repo", "split", "by_plan"):
         assert "run_anyway" not in buttons, f"{kind}: Run anyway does not lift it"
 
 

@@ -540,7 +540,7 @@ NOT_STOPS = (
 
 # What held an issue, recorded as `held_kind` on its link beside the reason (planner/sweep.py, planner/store.py).
 HOLDS = (
-    "reread", "no_repo", "outsider", "access", "outside", "copy", "after_plan", "size", "gaps", "split", "by_plan",
+    "reread", "no_repo", "outsider", "access", "outside", "copy", "after_plan", "size", "split", "by_plan",
     # Work only a person can do, which the plan left for them (planner/person_steps.py).
     "person",
     # An issue a watching goal's intake could not plan, for a problem the planner did not fix (planner/plan_holds.py).
@@ -550,7 +550,6 @@ HOLDS = (
 # the reason: a hold for workflow access starts with the files, and one for an edit with the author's name.
 _HELD_STARTS = (
     ("sized large", "size"),
-    ("the goal is strict", "gaps"),
     ("opened by", "outsider"),
     ("it names none of the goal's repos", "no_repo"),
     ("it is the same work as", "copy"),

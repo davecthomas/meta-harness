@@ -416,7 +416,7 @@ def test_a_sizing_paid_for_before_the_outcome_could_not_be_drafted_is_recorded_o
     assert sizer.calls == [ref] and _sized(events, ref) == [(goal["id"], "0.0002")]
 
 
-def test_an_issue_a_release_before_held_as_not_made_ready_is_listed_for_planning_by_the_next_sweep(
+def test_a_failed_try_an_earlier_release_kept_with_no_step_pays_nothing_more_while_the_issue_waits_for_its_plan(
     world,  # noqa: F811
     unplanned,
     drafts,
@@ -427,15 +427,14 @@ def test_an_issue_a_release_before_held_as_not_made_ready_is_listed_for_planning
     unplanned.add(ref)
     drafts["fail"] = ("paths", "acceptance_checks")
     _sweep(client, goal)
-    # As that release left it: its hold, and the failed try, which named no step, with hours of its wait to go.
-    held = "Muxxy could not fill in what it lacks: busy. It tries again at 10:20 UTC, or you can add it yourself"
+    # As that release left it: its hold in that release's words, and the failed try, which named no step, with hours
+    # of its wait to go.
     key = taking_in.key(goal["id"], ref)
     failed = filings.kept(key)["not_completed"]
     due = (datetime.now(UTC) + timedelta(hours=6)).isoformat()
     filings.keep(key, not_completed={**{k: v for k, v in failed.items() if k != "step"}, "next_at": due})
     with db.connect(autocommit=True) as conn:
-        store.set_link_held(conn, ref, held, "gaps")
-    assert _link(ref)["held_kind"] == "gaps"
+        store.set_link_held(conn, ref, "Muxxy could not fill in what it lacks: busy", "after_plan")
 
     swept = _sweep(client, goal)
 

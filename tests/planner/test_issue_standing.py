@@ -32,6 +32,8 @@ from .test_lifts import _held
 ROOT = Path(__file__).resolve().parents[2]
 REF = "mh:i-1"
 NO_HOLD = ""
+# A hold for its size that Muxxy lifts itself, while a try to split the issue is left (issue_standing.with_tries).
+TRY_LEFT = "size, with a try left"
 # The goals whose kind changes the answer: one that takes in its issues by its watch, one that asks nobody, and one
 # that asks its owner.
 GOALS: dict[str, dict[str, Any]] = {
@@ -51,7 +53,7 @@ ANSWERS: dict[str, tuple[str, str] | None] = {
     "copy": (PERSON, "remove_or_run"),
     "after_plan": (PLANNING, ""),
     "size": (PERSON, "split_or_run"),
-    "gaps": (MUXXY, ""),
+    TRY_LEFT: (MUXXY, ""),
     "split": None,
     "by_plan": None,
     "person": (PERSON, "do_step"),
@@ -67,6 +69,8 @@ def _goal(kind: str = "asks_owner", status: str = "active", **fields: Any) -> di
 
 
 def _link(hold: str = NO_HOLD, **fields: Any) -> dict[str, Any]:
+    if hold == TRY_LEFT:
+        return _link("size", **{issue_standing.TRIES_AGAIN: "", **fields})
     link = _held(hold, REF) if hold else {"ref": REF, "state": "open", "task_id": None}
     if hold == "outside":
         link["held_system"] = "github_api"
@@ -80,7 +84,7 @@ def _expected(goal: str, status: str, hold: str) -> tuple[str, str] | None:
 
 
 def test_the_table_has_every_kind_of_hold():
-    assert set(ANSWERS) == {NO_HOLD, *failures.HOLDS}, "say what moves an issue with the new hold"
+    assert set(ANSWERS) == {NO_HOLD, TRY_LEFT, *failures.HOLDS}, "say what moves an issue with the new hold"
 
 
 @pytest.mark.parametrize(("goal", "status", "hold"), TABLE)
@@ -150,11 +154,7 @@ CASES = {
     "its goal is stalled": (_goal(status="stalled"), _link(), Records(), GOAL, "Its goal is stalled.", {}),
     "a person's step while its goal is stalled": (_goal(status="stalled"), _link("copy"), Records(), PERSON, "This issue is the same work", {}),
     "a split try is left": (
-        _goal(), _link("size", tries_again_at=""), Records(), MUXXY, "This issue is too large for one pull request. Muxxy splits it", {"next_pass": True},
-    ),
-    "Muxxy makes it ready next": (
-        _goal(), _link("gaps"), Records(), MUXXY,
-        "Muxxy could not get this issue ready to run yet. It tries again by itself, or you can edit the issue to add what it lacks.", {"next_pass": True},
+        _goal(), _link(TRY_LEFT), Records(), MUXXY, "This issue is too large for one pull request. Muxxy splits it", {"next_pass": True},
     ),
     "it waits on another issue": (
         _goal(), _link(depends_on=["mh:i-2", "mh:i-3"]), Records({"mh:i-2": {"state": "open"}, "mh:i-3": {"state": "closed"}}), ISSUES,
