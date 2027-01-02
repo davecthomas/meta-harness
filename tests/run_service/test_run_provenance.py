@@ -282,13 +282,7 @@ def test_the_pull_request_and_its_commit_carry_the_provenance():
 
 def test_a_run_outside_the_task_api_publishes_as_before():
     request = PublishRequest(
-        run_id="r:run-1",
-        repo="owner/repo",
-        ticket="",
-        title="T",
-        candidate="harness:a/b:c",
-        summary=None,
-        spent_usd="0",
+        run_id="r:run-1", repo="owner/repo", ticket="", title="T", candidate="c", summary=None, spent_usd="0"
     )
     # Without a run record the commit still carries its own provenance, but no issue or goal.
     assert activities._commit_message(request) == (

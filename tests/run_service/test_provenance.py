@@ -28,6 +28,10 @@ def test_a_line_names_the_version_and_kind_then_each_known_field_and_reads_back(
     ]
     # The event record keeps the pair, which tools read.
     assert provenance.payload(signed)["model"] == "harness:pi-review/claude:opus"
+    # A model given with its engine alone reads the same, and so does a name that is already alone.
+    for given in ("claude:opus", "opus"):
+        assert provenance.line(Provenance(REVIEW, model=given, version="1")).endswith("kind review; model opus")
+        assert provenance.trailers(Provenance(COMMIT, model=given, version="1"))[-1] == "Meta-Harness-Model: opus"
 
 
 def test_a_line_and_a_trailer_written_with_the_full_pair_are_still_read():
