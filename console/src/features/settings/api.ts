@@ -18,11 +18,22 @@ export interface UserSettings {
   notifications: boolean;
 }
 
-// What a person picks their coding models from. tiers: each kind of task, with the sysadmin's description of it and
-// Muxxy's choice, which is the first model of the sysadmin's list for it that the person's keys can run, or null when
-// they can run none. models: every model they may pick for any kind of task. Each model is <engine>:<model>.
+// A kind of task a person picks a coding model for. choice: Muxxy's choice, which is the first model of the
+// sysadmin's list for it that the person's keys can run, or null when they can run none. models: that list, in the
+// order tried. weaker: each model the sysadmin lists for easier kinds of task alone, with their names. A service from
+// before those two answers without them, as during a deploy.
+export interface CodingTier {
+  name: string;
+  description: string;
+  choice: string | null;
+  models?: string[];
+  weaker?: Record<string, string[]>;
+}
+
+// What a person picks their coding models from. tiers: each kind of task, easiest first. models: every model they may
+// pick for any kind of task. Each model is <engine>:<model>.
 export interface CodingChoices {
-  tiers: { name: string; description: string; choice: string | null }[];
+  tiers: CodingTier[];
   models: string[];
 }
 

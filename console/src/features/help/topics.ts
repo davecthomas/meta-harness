@@ -690,7 +690,7 @@ export const TOPICS: Topic[] = [
       {
         kind: "terms",
         items: [
-          ["Coding models", "One model each for your easy, standard and complex tasks. Each menu starts on Muxxy's choice. You can pick another model from those the sysadmin set for coding. If a model you pick can't run, Muxxy uses its own choice."],
+          ["Coding models", "One model each for your easy, standard and complex tasks. Each menu starts on Muxxy's choice. You can pick another model from those the sysadmin set for coding. The line under each menu names the models Muxxy tries next if that one is unavailable. Muxxy warns you about a model the sysadmin chose only for easier tasks, and still lets you pick it."],
           ["GitHub", "[Connect, reconnect or disconnect](#set-up) your account. If you disconnect, a goal that uses it stops when it next needs GitHub."],
           ["Model keys", "[Add, replace or remove](#set-up) your keys."],
           ["New goal defaults", "Your Jira project and Jira account, and the budget and level a new goal starts with. You can also choose default repositories from those the sysadmin added. You see the Jira fields when Jira is set up."],

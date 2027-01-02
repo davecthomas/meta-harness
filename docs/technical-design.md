@@ -239,6 +239,9 @@ first versions.
 - A person's pick that the tiers stop naming with no replacement saved, as after an edit by hand or a return to an
   earlier version, reads as the newest version of the same model that any tier names (`overrides.picks`, by
   `catalog.family` on the same engine). With none it reads as Muxxy's choice. Settings shows and saves what is read.
+- Under each menu, Settings names the models Muxxy tries after the pick, which are the sysadmin's list for that kind of
+  task. Any offered model may be picked. One the sysadmin lists only for easier kinds of task brings a warning there
+  (`overrides.coding`, `weaker`). The sysadmin's lists decide that, and Muxxy ranks no model itself.
 - Each save runs the startup checks of the service that reads it. A refusal lists every reason. Every candidate and
   reviewer pair needs an existing profile. A profile that is in use cannot be removed.
 - A saved version is active at once and records `config_changed` with who saved it. Routing uses the

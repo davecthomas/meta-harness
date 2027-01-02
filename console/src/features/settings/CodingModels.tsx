@@ -1,16 +1,20 @@
 import { Fragment } from "react";
-import { Box, Divider, Paper, SimpleGrid, Text, Title } from "@mantine/core";
+import { Box, Divider, Paper, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 import { api, type CodingChoices } from "../../api";
 import type { Run } from "../../action";
 import { InlineField } from "../../components/InlineField";
 import { ModelMenu, type MenuModel } from "../../components/ModelMenu";
+import { Notice } from "../../components/Notice";
 import { useData } from "../../data";
-import { modelRate } from "../../display";
+import { modelName, modelRate, thenModels } from "../../display";
+import type { CodingTier } from "./api";
 
-// What the section says above and below its menus.
+// What the section says above and below its menus, and under each one.
 const SAYS = {
   choice: "Muxxy's choice is selected by default. You can change it based on what the sysadmin has made available.",
-  prices: "Prices are per 1 million tokens. If a model you pick can't run, Muxxy uses its own choice.",
+  prices: "Prices are per 1 million tokens.",
+  next: ([first, ...rest]: string[]) => `If it's unavailable, Muxxy tries ${modelName(first)}${thenModels(rest)}.`,
+  weaker: (model: string, easier: string[], tier: string) => `The sysadmin chose ${modelName(model)} only for ${easier.join(" and ")} tasks. It may do worse on ${tier} ones.`,
 };
 
 // One of a model's two prices as a number to sort by. A model with no price listed sorts after every model with one.
@@ -28,9 +32,24 @@ function cheapestFirst(models: MenuModel[]): MenuModel[] {
 // The kind of task as the row names it: the sysadmin's tier "easy" reads "Easy tasks".
 const named = (tier: string) => `${tier.charAt(0).toUpperCase()}${tier.slice(1)} tasks`;
 
+// What follows a menu's pick: the models tried after it, and a warning when the sysadmin lists the pick for easier
+// tasks alone. A pick the person's keys cannot run reads as Muxxy's choice, as the menu shows it.
+function AfterPick({ tier, picked, offered }: { tier: CodingTier; picked: string | undefined; offered: string[] }) {
+  const pick = picked && offered.includes(picked) ? picked : null;
+  const next = (tier.models ?? []).filter((model) => model !== (pick ?? tier.choice));
+  const easier = pick ? tier.weaker?.[pick] : undefined;
+  return (
+    <>
+      {next.length > 0 && <Text size="sm" c="dimmed">{SAYS.next(next)}</Text>}
+      {pick && easier && <Notice tone="warning" p="xs">{SAYS.weaker(pick, easier, tier.name)}</Notice>}
+    </>
+  );
+}
+
 // The signed-in user's coding models: one menu for each kind of task. Each menu starts on Muxxy's choice and offers
 // every model the sysadmin's tiers name that the person's keys can run, with its price from the gateway's catalog. A
-// pick runs first for that kind of task, and the sysadmin's list for it follows (overrides.py). A service from
+// pick runs first for that kind of task, and the sysadmin's list for it follows (overrides.py), which the line under
+// the menu names. Any pick is saved: one the sysadmin lists for easier tasks alone brings a warning. A service from
 // before the menus gives nothing to pick from, as during a deploy: the section then shows no menu.
 export function CodingModels({ picked, coding, onPick }: {
   // The person's saved picks, by the tier's name: a list of one model.
@@ -59,16 +78,19 @@ export function CodingModels({ picked, coding, onPick }: {
               <Text fw={600}>{named(tier.name)}</Text>
               {tier.description && <Text size="sm" c="dimmed">{tier.description}</Text>}
             </div>
-            <InlineField
-              kind="menu"
-              label={named(tier.name)}
-              value={picked[tier.name]?.[0] ?? ""}
-              showSaved
-              onCommit={(model, run) => onPick(tier.name, model, run)}
-              input={(menu) => (
-                <ModelMenu label={named(tier.name)} models={models} first={{ label: "Muxxy's choice", model: tier.choice ? priced(tier.choice) : null }} {...menu} />
-              )}
-            />
+            <Stack gap="xs">
+              <InlineField
+                kind="menu"
+                label={named(tier.name)}
+                value={picked[tier.name]?.[0] ?? ""}
+                showSaved
+                onCommit={(model, run) => onPick(tier.name, model, run)}
+                input={(menu) => (
+                  <ModelMenu label={named(tier.name)} models={models} first={{ label: "Muxxy's choice", model: tier.choice ? priced(tier.choice) : null }} {...menu} />
+                )}
+              />
+              <AfterPick tier={tier} picked={picked[tier.name]?.[0]} offered={coding?.models ?? []} />
+            </Stack>
           </SimpleGrid>
         </Fragment>
       ))}
