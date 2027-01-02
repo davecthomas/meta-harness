@@ -230,16 +230,17 @@ first versions.
   one map for one request. A swap that would add a warning saves nothing: the answer is the swapped draft and its
   state, for the page's review.
 - After a replacement is saved, in the same request (`planner/model_swaps.py`), each person's own pick of a replaced
-  model, for a kind of task, planning or reviews, becomes the new one (`planner/settings.py` `move_picks`), and `user_settings_changed` names that person as
-  its owner so their open Settings page shows it. Each person with a goal underway that started a run on a replaced
-  model gets one `models_replaced` notice for the saved version, which names every replaced model their goals used.
-  The events say which goals started a run on which candidate (`events/store.py` `started_on`, from each run's
-  `run_provenance`), so a run still going counts. A run keeps the model it started on, and the next run takes the
-  new one.
+  model, for a kind of task, planning or reviews, becomes the new one (`planner/settings.py` `move_picks`), and
+  `user_settings_changed` names that person as its owner so their open Settings page shows it. Each person with a goal
+  underway that started a run on a replaced model gets one `models_replaced` notice for the saved version, which names
+  every replaced model their goals used. The events say which goals started a run on which candidate
+  (`events/store.py` `started_on`, from each run's `run_provenance`), so a run still going counts. A run keeps the
+  model it started on, and the next run takes the new one.
 - A person's pick that the sysadmin's lists stop naming with no replacement saved, as after an edit by hand or a
   return to an earlier version, reads as the newest version of the same model that they name, by `catalog.family` on
   the same engine. A pick for a kind of task is read from every tier's models (`overrides.picks`), and one for
-  planning or reviews from the models for that work (`overrides.job_picks`). With none it reads as Muxxy's choice. Settings shows and saves what is read.
+  planning or reviews from the models for that work (`overrides.job_picks`). With none it reads as Muxxy's choice.
+  Settings shows and saves what is read.
 - Under each menu, Settings names the models Muxxy tries after the pick, which are the sysadmin's list for that kind of
   work. Any offered model may be picked. One the sysadmin lists only for easier kinds of task brings a warning there
   (`overrides.coding`, `weaker`). The sysadmin's lists decide that, and Muxxy ranks no model itself.
@@ -7101,8 +7102,8 @@ gets only what its run needs. Local development doesn't have the VM's separate L
     a plan. Both leave out a model the person's keys can't run (`overrides.job_choices`).
   - `overrides.pick_first` moves the pick to the front of the sysadmin's list. It sets the order of a planning task's
     pins (`planning.planners`), a plan or document review's pins (`review_run._decide`) and a pull request's reviewers
-    (`review_policy`). The run service gets the reviews pick in the planner's answer
-    about who pays (`GET /v1/payer`, `reviews_pick`).
+    (`review_policy`). The run service gets the reviews pick in the planner's answer about who pays (`GET /v1/payer`,
+    `reviews_pick`).
   - The rules on who may review stay. A pull request skips the pick when that model wrote the change, and a plan skips
     it when it is from the planner's model family.
 - **Sessions:** cookies are `HttpOnly`, `Secure` and `SameSite=Strict`. Changes must come from `MH_CONSOLE_ORIGIN`.

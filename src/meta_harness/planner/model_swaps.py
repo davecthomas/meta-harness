@@ -5,8 +5,9 @@ A sysadmin replaces a model in every job, tier and classifier with one save (con
 the configuration API then calls `after` in the same request:
 
 - A person's own pick of a replaced model, for a kind of task, planning or reviews, becomes the new one
-  (settings.move_picks), so nobody has to change their settings. Each person whose pick moved gets `user_settings_changed`, which names them as its `owner` and the
-  sysadmin as who did it, so an open Settings page shows the new model.
+  (settings.move_picks), so nobody has to change their settings. Each person whose pick moved gets
+  `user_settings_changed`, which names them as its `owner` and the sysadmin as who did it, so an open Settings page
+  shows the new model.
 - Each person with a goal underway that started a run on a replaced model gets one notice for the save, which names
   every replaced model their goals used (notices.MODELS_REPLACED). Its key names the saved version, so telling of a
   version twice adds no second notice. A run keeps the model it started on, and the next run takes the new one.
