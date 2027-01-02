@@ -64,6 +64,26 @@ TOPICS = {
     FIND: "what Muxxy can do for you",
 }
 NAMED = {"goal": "the goal '{}'", "plan": "the plan for '{}'", "task": "the task '{}'"}
+# What kind of thing the person said, by the tool that took it. Any other tool answers a question.
+KINDS = {
+    TOOL: "change",
+    talk_actions.DO: "change",
+    talk_actions.OPEN: "page",
+    talk_actions.FORM: "form",
+    talk_ending.STOP: "stop",
+}
+QUESTION, REPLY = "question", "reply"
+# What a line was about in a few words: with the title of a goal or a task beside it, by the tool, and when nothing
+# else says, by its kind.
+TITLED = {"goal": "Goal", "plan": "Plan", "task": "Task"}
+UNNAMED = {
+    QUESTION: "A question",
+    "change": "A change",
+    "page": "A page",
+    "form": "A form",
+    "stop": "Stop listening",
+    REPLY: "Something you said",
+}
 # The end of a line's sentence, by how it ended.
 ENDS = {RAN: "Done.", ASKED: "Asked you first.", UNCLEAR: "Asked you for more.", MISSED: "Found nothing."}
 REPLIED = "Understood what you said, and answered it."
@@ -116,6 +136,8 @@ class Line:
             "has_amount": self.has_amount,
             "has_words": self.has_words,
             "says": self.says,
+            "kind": _kind(self),
+            "subject": _subject(self),
         }
 
     def frame(self, call: str = "") -> dict[str, Any]:
@@ -145,6 +167,24 @@ def _topic(line: Line) -> str:
     if line.about_title and line.tool in NAMED:
         return NAMED[line.tool].format(line.about_title)
     return line.label or TOPICS.get(line.tool, "")
+
+
+def _kind(line: Line) -> str:
+    """What kind of thing the person said: a question, a change, a page, a form, the end of the conversation, or
+    words that Muxxy answered with no tool call. A line with no tool that was not answered is a tool the model
+    made up, which a question led to."""
+    if not line.tool and line.ended == ANSWERED:
+        return REPLY
+    return KINDS.get(line.tool, QUESTION)
+
+
+def _subject(line: Line) -> str:
+    """What the line was about in a few words, without the goal's or the task's title, which the line has beside
+    it. It is worked out as the line is read, so a line kept before this was written has one too."""
+    if line.about_title and line.tool in TITLED:
+        return TITLED[line.tool]
+    about = line.label.rstrip(".") or TOPICS.get(line.tool, "") or UNNAMED[_kind(line)]
+    return about[:1].upper() + about[1:]
 
 
 def _says(line: Line) -> str:

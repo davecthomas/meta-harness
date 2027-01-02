@@ -345,6 +345,8 @@ def test_the_log_serves_only_the_asking_persons_lines_by_conversation_newest_fir
         "has_amount": False,
         "has_words": False,
         "says": "Understood: Pause the goal, 'Speed up the build'. Done.",
+        "kind": "change",
+        "subject": "Pause the goal",
     }
     theirs = client.get("/v1/me/talk/log", headers=BO).json()["conversations"]
     assert [one["conversation"] for one in theirs] == [his]
@@ -430,3 +432,36 @@ def test_an_ask_line_says_what_the_route_does_and_holds_no_words(result, failed,
 def test_a_do_line_says_what_the_change_does_and_why_it_did_not_run(result, failed, took, says):
     line = talk_lines.called(str(uuid.uuid4()), "do", result, failed, took)
     assert (line.tool, line.says) == ("do", says)
+
+
+EXPORT = talk_tools.Found("goal", "g-1", "Export")
+
+
+@pytest.mark.parametrize(
+    ("tool", "failed", "took", "kind", "subject"),
+    [
+        # The title stands beside the subject, so the subject says only what it is the title of.
+        ("goal", False, talk_tools.Took(found=EXPORT), "question", "Goal"),
+        ("plan", False, talk_tools.Took(found=EXPORT), "question", "Plan"),
+        ("goal", False, talk_tools.Took(), "question", "A goal"),
+        ("needs", False, talk_tools.Took(found=EXPORT), "question", "What needs you"),
+        ("look", False, talk_tools.Took(label="checks"), "question", "Checks"),
+        ("ask", False, talk_tools.Took(label="Lists the goals."), "question", "Lists the goals"),
+        ("ask", False, talk_tools.Took(), "question", "A question"),
+        ("do", False, talk_tools.Took(label="Cancels the goal.", found=EXPORT), "change", "Cancels the goal"),
+        ("run", False, talk_tools.Took(label="Pause the goal"), "change", "Pause the goal"),
+        ("open", False, talk_tools.Took(label="What it spent."), "page", "What it spent"),
+        ("form", False, talk_tools.Took(label="New goal"), "form", "New goal"),
+        ("stop_listening", False, talk_tools.Took(), "stop", "Stop listening"),
+        # A tool the model made up is named by none, and a question led to it.
+        ("launch", True, talk_tools.Took(refused=talk_tools.WHY_NO_TOOL), "question", "A question"),
+    ],
+)
+def test_a_line_says_its_kind_and_what_it_was_about(tool, failed, took, kind, subject):
+    shown = talk_lines.called(str(uuid.uuid4()), tool, {}, failed, took).shown()
+    assert (shown["kind"], shown["subject"]) == (kind, subject)
+
+
+def test_a_reply_with_no_tool_call_is_a_kind_of_its_own():
+    shown = talk_lines.replied(str(uuid.uuid4())).shown()
+    assert (shown["kind"], shown["subject"]) == ("reply", "Something you said")

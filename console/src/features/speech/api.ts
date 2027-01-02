@@ -20,11 +20,21 @@ export interface Talk {
   providers: { provider: string; name: string; set: boolean }[];
 }
 
-// One thing Muxxy understood in a conversation: the sentence that says it, and how it ended. It holds none of the
-// person's words.
+// One thing Muxxy understood in a conversation: what kind of thing it was, what it was about, and how it ended. It
+// holds none of the person's words.
 export interface TalkLine {
   at: string;
+  kind: "question" | "change" | "page" | "form" | "stop" | "reply";
+  // What it was about in a few words, such as "Goal" or "Your goals", without the title.
+  subject: string;
+  // The goal or the task it was about, "" for neither.
+  about_kind: string;
+  about_id: string;
+  about_title: string;
   ended: "ran" | "asked" | "refused" | "failed" | "answered" | "unclear" | "missed";
+  // Why it did not happen, "" when it did.
+  reason: string;
+  // All of it in one sentence, as the open conversation shows it.
   says: string;
 }
 
