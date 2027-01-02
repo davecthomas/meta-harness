@@ -35,7 +35,7 @@ export function serve(world: World) {
   vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
     const url = new URL(input, "http://console.test");
     // A page's own sends that save nothing, such as the ticket for its stream of events, are answered too.
-    const body = (init?.method ?? "GET") === "GET" ? answer(world, url) : sent(url);
+    const body = (init?.method ?? "GET") === "GET" ? answer(world, url) : sent(url, typeof init?.body === "string" ? JSON.parse(init.body) : undefined);
     if (body === undefined) missing.add(url.pathname);
     inFlight += 1;
     return Promise.resolve(new Response(JSON.stringify(body ?? { detail: "not stubbed" }), { status: body === undefined ? 404 : 200, headers: { "Content-Type": "application/json" } })).finally(() => {

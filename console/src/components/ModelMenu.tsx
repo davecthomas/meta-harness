@@ -39,7 +39,8 @@ function Line({ name, detail }: { name: string; detail: string }) {
 // model with its price on the right, in the order given. With `first`, an option for no model of one's own leads the
 // list, names the model it stands for, and is what the menu shows for a value the list lacks. Picking that option
 // gives "". Models marked `older` stay out of the list until the person picks "Show older versions", unless the model
-// picked now is one of them. The menu saves nothing itself: the caller's control does (InlineField's menu kind).
+// picked now is one of them or the list holds nothing else. The menu saves nothing itself: the caller's control does
+// (InlineField's menu kind).
 export function ModelMenu({ label, value, models, first, empty, onChange, disabled, marks, opened, onOpened }: {
   // Names the menu for a screen reader, which reads the model picked after it.
   label: string;
@@ -66,7 +67,7 @@ export function ModelMenu({ label, value, models, first, empty, onChange, disabl
   });
   const picked = models.find((model) => model.value === value) ?? (first || !value ? null : { value });
   const [asked, setAsked] = useState(false);
-  const older = asked || !!models.find((model) => model.value === value)?.older;
+  const older = asked || !!models.find((model) => model.value === value)?.older || models.every((model) => model.older);
   const listed = older ? models : models.filter((model) => !model.older);
   const stands = first?.model ?? null;
   const shown = picked

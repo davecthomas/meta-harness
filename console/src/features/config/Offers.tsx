@@ -5,6 +5,7 @@ import type { Run } from "../../action";
 import { ActionButton } from "../../components/ActionButton";
 import { ModelMenu } from "../../components/ModelMenu";
 import { Notice } from "../../components/Notice";
+import { StateLabel } from "../../components/StateLabel";
 import { counted, date, modelName, modelPrice, type PricedModel } from "../../display";
 import type { ModelOffer, ModelPrices } from "./api";
 import type { ModelsDraft } from "./modelsDraft";
@@ -60,10 +61,12 @@ function OfferRow({ offer, kinds, listed, replace, readOnly, staged }: {
             <Text fw={700}>{to}</Text>
           </Group>
         )}
-        {offer.standing && <Text size="sm" c="orange">{goingAway(offer)}</Text>}
+        {offer.standing && <div><StateLabel state="warn">{goingAway(offer)}</StateLabel></div>}
         {offer.costs ? (
           <>
-            <Text size="sm"><Text span fw={600} c={offer.costs === "less" ? "teal" : offer.costs === "more" ? "orange" : undefined}>{COSTS[offer.costs]}:</Text> {toPrice}</Text>
+            {offer.costs === "same"
+              ? <Text size="sm"><Text span fw={600}>{COSTS.same}:</Text> {toPrice}</Text>
+              : <div><StateLabel state={offer.costs === "less" ? "good" : "warn"}>{COSTS[offer.costs]}: {toPrice}</StateLabel></div>}
             {offer.costs !== "same" && <Text size="sm" c="dimmed">Was {modelPrice(priced(offer.price))}</Text>}
           </>
         ) : (
@@ -121,7 +124,7 @@ export function Offers({ draft, listed, replace, upToDate }: {
   const kinds = (offer: ModelOffer) => [...new Set(offer.used_by.flatMap((used) => places.find((place) => place.at === used.at)?.kind ?? []))];
   if (!offers.length) {
     return upToDate ? (
-      <Paper withBorder p="md" mb="lg" data-testid="offers-none">
+      <Paper p="md" mb="lg" data-testid="offers-none">
         <Group gap="xs" wrap="nowrap">
           <IconCheck size={18} aria-hidden />
           <Text fw={600}>Every model is on its newest version</Text>
@@ -130,7 +133,7 @@ export function Offers({ draft, listed, replace, upToDate }: {
     ) : null;
   }
   return (
-    <Paper component="section" ref={panel} withBorder mb="lg" className="mh-offers" id="models-to-replace" aria-label="Models to replace" data-testid="offers">
+    <Paper component="section" ref={panel} p={0} mb="lg" className="mh-offers" id="models-to-replace" aria-label="Models to replace" data-testid="offers">
       <Group className="mh-offers-head" justify="space-between" gap="sm" p="md">
         <Title order={2} size="h4">{titled(offers)}</Title>
         {Object.keys(all).length > 0 && (

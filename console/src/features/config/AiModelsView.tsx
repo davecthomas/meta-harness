@@ -87,7 +87,7 @@ export function AiModelsView({ draft, profiles, replace }: {
       <ModelWarnings draft={draft} />
       <Offers draft={draft} listed={listed} replace={replace} upToDate={!!catalog?.read_at} />
       <SectionTitle>Coding tasks</SectionTitle>
-      <Paper withBorder className="mh-tiers">
+      <Paper p={0} className="mh-tiers">
         {tiers.map((place) => (
           <Stack key={place.at} gap="xs" p="md" className="mh-tier" data-testid={`place-${place.at}`}>
             <div>
@@ -101,7 +101,7 @@ export function AiModelsView({ draft, profiles, replace }: {
         {!tiers.length && <Text size="sm" c="dimmed" p="md">No tiers yet, so no task can run. Add a tier under More settings.</Text>}
       </Paper>
       <SectionTitle>Muxxy's own work</SectionTitle>
-      <Paper withBorder>
+      <Paper p={0}>
         {jobs.map((place) => <Job key={place.at} place={place} draft={draft} listed={listed} />)}
       </Paper>
       <MoreSettings draft={draft} profiles={profiles} listed={listed} />

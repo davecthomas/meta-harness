@@ -22,6 +22,8 @@ async function onTop(buttons: Locator[]): Promise<string[]> {
 
 test("the save prompt opens on top of the Make active dialog, takes the keyboard, and a press on each of its buttons lands on it", async ({ page }) => {
   const { asked } = await serve(page);
+  // The setting this test changes is under More settings, which this person left open.
+  await page.addInitScript(() => window.localStorage.setItem("mh:fold:/config:more-settings", "open"));
   await page.goto("/config?kind=ai_models");
   await page.locator("main").first().waitFor();
   await page.waitForLoadState("networkidle");
@@ -44,5 +46,7 @@ test("the save prompt opens on top of the Make active dialog, takes the keyboard
   // Keep editing answers it: nothing is saved and nothing is made active.
   await buttons[0].click();
   await expect(prompt).toBeHidden();
-  expect(asked.filter((request) => !request.startsWith("GET ") && request.includes("/v1/config")), "Keep editing saves nothing and makes nothing active").toEqual([]);
+  // The page checks its draft with the service as it is edited, which saves nothing.
+  const sends = asked.filter((request) => !request.startsWith("GET ") && request.includes("/v1/config") && request !== "POST /v1/config/ai-models/draft");
+  expect(sends, "Keep editing saves nothing and makes nothing active").toEqual([]);
 });

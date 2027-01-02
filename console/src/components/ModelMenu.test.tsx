@@ -108,6 +108,13 @@ test("the older versions show from the start when the model picked is one of the
   expect(open.getAllByRole("option", { selected: true }).map((option) => option.textContent)).toEqual(["sonnet-old$3.00 in, $15.00 out"]);
 });
 
+test("a list of older versions alone shows them, with nothing to unfold", async () => {
+  menu({ value: "", models: VERSIONS.filter((model) => model.older), empty: "Add a model" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Standard tasks" }));
+  expect((await list()).getAllByRole("option").map((option) => option.textContent)).toEqual(["sonnet-old$3.00 in, $15.00 out"]);
+});
+
 test("with no model picked and no option for none, the closed menu says what the caller gives it to say", () => {
   menu({ empty: "Add a model" });
 
