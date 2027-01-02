@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
-import { Alert, type AlertProps } from "@mantine/core";
+import { Alert, Group, type AlertProps } from "@mantine/core";
+import { IconX } from "@tabler/icons-react";
+import type { Run } from "../action";
+import { ActionIconButton } from "./ActionIconButton";
 
 // The one box every notice in the console is drawn in: something true now, a question, a warning, a failure. A page
 // says what kind of notice it is (tone), never a color, so the same kind looks the same everywhere. No other file
@@ -33,6 +36,19 @@ export type Tone = keyof typeof TONES;
 // Where the box sits and what names it. How it looks is the tone's.
 type Placed = Omit<AlertProps, "color" | "variant" | "children" | "classNames" | "styles" | "style"> & { role?: string; [data: `data-${string}`]: unknown };
 
-export function Notice({ tone, children, ...placed }: Placed & { tone: Tone; children?: ReactNode }) {
-  return <Alert color={TONES[tone]} {...placed}>{children}</Alert>;
+// close: what its X sends, for a notice the reader puts away. The X keeps its size beside words of any length, is busy
+// until the page shows the result, and says beside it why a close failed. A notice with none stays while it is true.
+export function Notice({ tone, close, children, ...placed }: Placed & { tone: Tone; close?: (run: Run) => Promise<unknown> | unknown; children?: ReactNode }) {
+  return (
+    <Alert color={TONES[tone]} {...placed}>
+      {close ? (
+        <Group gap="sm" wrap="nowrap" align="flex-start">
+          <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
+          <ActionIconButton variant="subtle" color="gray" size="sm" label="Close" aria-label="Close" run={close}>
+            <IconX size={16} />
+          </ActionIconButton>
+        </Group>
+      ) : children}
+    </Alert>
+  );
 }
