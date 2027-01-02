@@ -2878,8 +2878,9 @@ def create_app(
         body.planner.repos = await goal_repos(body.planner.repos, who, together=False)
         # A repo's settings are kept by its name in lower case, as the registry reads names.
         body.overrides.repos = {name.strip().lower(): value for name, value in body.overrides.repos.items()}
-        # Their coding models are saved as they are read: one model for a kind of task, and nothing for a pick the
-        # tiers no longer name or for a tier that is gone. So no pick can stop a save.
+        # Their coding models are saved as they are read: one model for a kind of task, which for a pick the tiers
+        # stopped naming is the newest version of it they do name, and nothing for a tier that is gone. So no pick
+        # can stop a save.
         body.overrides.models = coding_models(body.overrides.models)
         mine = body.overrides.model_dump(mode="json")
         defaults = sysadmin_defaults()

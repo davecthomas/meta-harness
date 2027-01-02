@@ -118,6 +118,15 @@ suite("terminal lines", () => {
     expect(taskOf(event("model_call", {}, { task_id: null, run_id: "t-9:run-2" }))).toBe("t-9");
   });
 
+  it("names the model alone in a reason a service recorded with its harness pair", () => {
+    const reason = "review round 1 by harness:pi-review/claude:claude-opus-5-6 came back clean; it waits for an operator";
+    const said = "review round 1 by claude-opus-5-6 came back clean; it waits for an operator";
+    expect(describe(event("task_status_changed", { from: "running", to: "ready", reason }))?.text).toContain(`status running → ready: ${said}`);
+    expect(describe(event("task_held", { reason }))?.text).toContain(`held: ${said}`);
+    expect(describe(event("review_hold", { reason }))?.text).toContain(`review held for an operator: ${said}`);
+    expect(describe(event("run_finished", { status: "FAILED", end_reason: "error", error: "harness:pi-lean/claude:claude-opus-5-6 is not set up" }))?.text).toContain(": claude-opus-5-6 is not set up");
+  });
+
   it("folds turn, spend, model and status", () => {
     const facts = [
       event("turn_started", { turn: 3 }),

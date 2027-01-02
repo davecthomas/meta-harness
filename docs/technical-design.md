@@ -227,10 +227,14 @@ first versions.
   warning: the answer is the swapped draft and its state.
 - After a replacement is saved, in the same request (`planner/model_swaps.py`), each person's own pick of a replaced
   model becomes the new one (`planner/settings.py` `move_picks`), and `user_settings_changed` names that person as
-  its owner so their open Settings page shows it. Each person with a goal underway that ran a task on a replaced
+  its owner so their open Settings page shows it. Each person with a goal underway that started a run on a replaced
   model gets one `models_replaced` notice for the saved version, which names every replaced model their goals used.
-  The run service says which tasks ran on a model (`run_service/rows.py` `tasks_that_ran`). A run keeps the model it
-  started on, and the next run takes the new one.
+  The events say which goals started a run on which candidate (`events/store.py` `started_on`, from each run's
+  `run_provenance`), so a run still going counts. A run keeps the model it started on, and the next run takes the
+  new one.
+- A person's pick that the tiers stop naming with no replacement saved, as after an edit by hand or a return to an
+  earlier version, reads as the newest version of the same model that any tier names (`overrides.picks`, by
+  `catalog.family` on the same engine). With none it reads as Muxxy's choice. Settings shows and saves what is read.
 - Each save runs the startup checks of the service that reads it. A refusal lists every reason. Every candidate and
   reviewer pair needs an existing profile. A profile that is in use cannot be removed.
 - A saved version is active at once and records `config_changed` with who saved it. Routing uses the
@@ -3585,10 +3589,10 @@ A sysadmin's Stop of one of the person's goals adds a `goal_stopped` notice, who
 so a second stop is told too. Its line is `said.sysadmin_stopped` with the sysadmin's reason, and it links to the
 goal under its title. A kind's line can be made from the notice's facts (`Kind.line`).
 
-A sysadmin's replacement of AI models adds a `models_replaced` notice for each person with a goal underway that ran
-a task on a replaced model (`planner/model_swaps.py`). Its key names the saved version, so each replacement is told
-once. Its line is `said.models_replaced`, which names each replaced model their goals used and the model that took
-its place.
+A sysadmin's replacement of AI models adds a `models_replaced` notice for each person with a goal underway that
+started a run on a replaced model (`planner/model_swaps.py`). Its key names the saved version, so each replacement
+is told once. Its line is `said.models_replaced`, which names each replaced model their goals used and the model
+that took its place.
 
 The first two kinds are milestones (`planner/milestones.py`): a person's first merged pull request on Muxxy and
 their first goal met. A third celebrated kind, `trusted`, is a Muxxy dev's first time at Trusted: `trust.tell` adds
