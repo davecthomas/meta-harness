@@ -5,7 +5,7 @@ import { ConnectedApps } from "../connect/ConnectedApps";
 import { UnderstoodSection } from "../speech/UnderstoodSection";
 import { AccountChoice, TrackerChoice, useTrackerDefaults } from "./TrackerDefaults";
 import { RepoSettings } from "./RepoSettings";
-import { CodingModels } from "./CodingModels";
+import { CodingModels, type PickPlace } from "./CodingModels";
 import { useSaveSettings } from "./saveSettings";
 import { useEffect, type ReactNode } from "react";
 import { Paper, Stack, Text, Title, useMantineColorScheme } from "@mantine/core";
@@ -35,13 +35,14 @@ const NO_OVERRIDES: UserSettings["overrides"] = {
   budgets: { small: null, medium: null, large: null },
   planning: { max_usd: null, max_unasked_usd: null },
   models: {},
+  job_models: {},
   repos: {},
 };
 
 // What a row that shows the sysadmin's value says: the value, and that a sysadmin set it.
 const bySysadmin = (value: string | undefined) => (value === undefined || value === "" ? "Set by a sysadmin" : `${value}, set by a sysadmin`);
 
-// The signed-in user's own settings: their coding models, what New goal starts from, their own values for the
+// The signed-in user's own settings: the models for their work, what New goal starts from, their own values for the
 // sysadmin's defaults, appearance and notifications.
 // Each field edits in place and saves when it is committed.
 export function SettingsPage() {
@@ -74,12 +75,12 @@ export function SettingsPage() {
       const now = s.overrides ?? NO_OVERRIDES;
       return { ...s, overrides: { ...now, [part]: { ...now[part], ...fields } } };
     }, run);
-  // One model for a kind of task, as a list of one. Muxxy's choice ("") keeps no pick for the tier.
-  const pickModel = (tier: string, model: string, run: Run) =>
+  // One model for a kind of task, for planning or for reviews, as a list of one. Muxxy's choice ("") keeps no pick.
+  const pickModel = (place: PickPlace, key: string, model: string, run: Run) =>
     save((s) => {
       const now = s.overrides ?? NO_OVERRIDES;
-      const { [tier]: _dropped, ...others } = now.models ?? {};
-      return { ...s, overrides: { ...now, models: model ? { ...others, [tier]: [model] } : others } };
+      const { [key]: _dropped, ...others } = now[place] ?? {};
+      return { ...s, overrides: { ...now, [place]: model ? { ...others, [key]: [model] } : others } };
     }, run);
   const asDefault = (value: string | undefined) => (value === undefined ? "the default" : `${money(value)}, the default`);
   // A choice with the sysadmin's default as its first option, which stores no value of the user's own.
@@ -103,7 +104,7 @@ export function SettingsPage() {
     <>
       <PageHeader title="Settings" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error} />
-      <CodingModels picked={mine.models ?? {}} coding={defaults?.coding} onPick={pickModel} />
+      <CodingModels picked={mine} coding={defaults?.coding} jobs={defaults?.job_models} onPick={pickModel} />
       <MyTrust />
       <GitHubSection />
       <ModelKeysSection />
