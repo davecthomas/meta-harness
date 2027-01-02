@@ -359,17 +359,22 @@ AREA_REQUESTS = [
     ("GET", "/v1/costs/harnesses"),
     ("GET", "/v1/repos/available"),
 ]
+# The four kinds about harness profiles, which a user meets nowhere: a Muxxy dev reads them, and a user none.
+ABOUT_PROFILES = ("ai_models", "tiers", "profiles", "skills")
 # What every user reads, as the spec's tables give it: most configuration, the invite domains and email, privacy
 # and terms, the version and what is deployed, the kill switch, their Reviewer findings, the user totals with their own
 # row, Scale and cost, and Muxxy Health in brief.
 USER_READS = {
-    *[("GET", f"/v1/config/{kind}") for kind in KINDS if kind not in ("system_health", "other_harnesses", "trust")],
+    *[
+        ("GET", f"/v1/config/{kind}")
+        for kind in KINDS
+        if kind not in ("system_health", "other_harnesses", "trust", *ABOUT_PROFILES)
+    ],
     *[
         ("GET", f"/v1/config/{kind}/versions")
         for kind in KINDS
-        if kind not in ("system_health", "other_harnesses", "trust")
+        if kind not in ("system_health", "other_harnesses", "trust", *ABOUT_PROFILES)
     ],
-    ("GET", "/v1/config/ai-models"),
     ("GET", "/v1/admin/invite-domains"),
     ("GET", "/v1/admin/invite-email"),
     ("GET", "/v1/admin/pages"),
@@ -384,9 +389,12 @@ USER_READS = {
     ("GET", "/v1/costs/scale/now"),
     ("GET", "/v1/costs/scale/servers"),
 }
-# A Muxxy dev reads those, and what steers the goals that fix Muxxy: System health's settings, Muxxy Health's
-# problems and the Self-healing system goal.
+# A Muxxy dev reads those, the kinds about harness profiles, and what steers the goals that fix Muxxy: System
+# health's settings, Muxxy Health's problems and the Self-healing system goal.
 DEV_READS = USER_READS | {
+    *[("GET", f"/v1/config/{kind}") for kind in ABOUT_PROFILES],
+    *[("GET", f"/v1/config/{kind}/versions") for kind in ABOUT_PROFILES],
+    ("GET", "/v1/config/ai-models"),
     ("GET", "/v1/config/system_health"),
     ("GET", "/v1/config/system_health/versions"),
     ("GET", "/v1/sysadmin/health"),

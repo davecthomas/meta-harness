@@ -3,7 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
-import { ReviewersPage } from "./ReviewersPage";
+import { byModel, ReviewersPage } from "./ReviewersPage";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -32,7 +32,9 @@ test("each reviewer shows its rounds, what became of its findings, and what its 
     </MantineProvider>,
   );
   const row = await screen.findByTestId("reviewer");
-  expect(within(row).getByText("pi-review · claude-opus-5-5")).toBeTruthy();
+  // The reviewer is its model's name alone: the pair the service lists shows nowhere, a hover included.
+  expect(within(row).getByText("claude-opus-5-5")).toBeTruthy();
+  expect(row.innerHTML).not.toContain("pi-review");
   // Fixed of judged: 3 fixed of 4 judged (fixed, not fixed and dismissed); never judged is left out.
   expect(row.textContent).toContain("75%");
   expect(row.textContent).toContain("$1.60");
@@ -68,6 +70,15 @@ test("another time keeps the reviewers shown until its answer lands", async () =
   expect(screen.getByTestId("reviewer").children[1].textContent).toBe("4");
   release();
   await waitFor(() => expect(screen.getByTestId("reviewer").children[1].textContent).toBe("1"));
+});
+
+test("a model that reviewed on two sets of settings has one row, with its counts and its cost added up", () => {
+  const other = { ...ROW, reviewer: "harness:pi-careful/claude:claude-opus-5-5", rounds: 1, findings: 2, fixed: 1, not_fixed: 1, dismissed: 0, never_judged: 0, cost_usd: "0.40" };
+  const sol = { ...ROW, reviewer: "harness:pi-review/openai-responses:gpt-6-sol" };
+  expect(byModel([ROW, sol, other])).toEqual([
+    { reviewer: "claude-opus-5-5", rounds: 5, findings: 8, fixed: 4, not_fixed: 1, dismissed: 1, never_judged: 2, cost_usd: "2" },
+    { ...ROW, reviewer: "gpt-6-sol" },
+  ]);
 });
 
 test("a time with no review round says so", async () => {

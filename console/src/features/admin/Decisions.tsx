@@ -3,10 +3,9 @@ import { Anchor, Group, SegmentedControl, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api, type MhEvent } from "../../api";
 import { DataTable, ErrorAlert } from "../../components/ui";
-import { candidateName } from "../tasks/path";
 import { useData } from "../../data";
 import { Refreshing } from "../../components/Refreshing";
-import { dateTimeWithZone, share } from "../../display";
+import { dateTimeWithZone, modelName, share } from "../../display";
 
 // The decisions a model or Muxxy's own rules made about the work, newest first: which model a task was sent
 // to, what a reviewer said of a pull request, and what was done to get a stuck task moving. Each row says who
@@ -34,18 +33,18 @@ export function decisionOf(e: MhEvent): Decision {
   const kind = DECISIONS[e.event_type] ?? e.event_type;
   switch (e.event_type) {
     case "task_routed": {
-      const first = Array.isArray(p.candidates) && p.candidates.length ? candidateName(String(p.candidates[0])) : "";
+      const first = Array.isArray(p.candidates) && p.candidates.length ? modelName(String(p.candidates[0])) : "";
       const sure = p.method === "classifier" && typeof p.confidence === "number" ? `, ${share(p.confidence)} sure` : "";
       // The classifier that picked the tier, by name: a fallback answers when the main one cannot. A route from
       // before Muxxy recorded it says only that the classifier did.
-      const named = typeof p.classifier === "string" ? p.classifier : "";
+      const named = typeof p.classifier === "string" ? modelName(p.classifier) : "";
       const by = p.method === "classifier" || named ? (named || "The classifier model") : `Muxxy's routing rules (${p.method})`;
       return { kind, by, what: `Sent the task to the ${p.tier} tier${sure}${first ? `. It runs first on ${first}` : ""}` };
     }
     case "pull_request_reviewed": {
       const found = Number(p.findings) || 0;
       const what = p.verdict === "clean" ? `Approved it, in review ${p.round}` : `Asked for changes in review ${p.round}: ${found} problem${found === 1 ? "" : "s"} found`;
-      return { kind, by: candidateName(String(p.reviewer ?? "")), what };
+      return { kind, by: modelName(String(p.reviewer ?? "")), what };
     }
     case "remedy_applied":
       return {

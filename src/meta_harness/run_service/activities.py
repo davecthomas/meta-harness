@@ -1235,7 +1235,7 @@ def _commit_message(request: PublishRequest, title: str | None = None) -> str:
     """The commit's message: the title, the run, the issue it closes, and the provenance as git trailers: the
     run's issue from its record, then the version, goal, task, run, model and round. title: the pull request's
     title as the outbound pipeline prepared it; the request's own when not given."""
-    message = f"{title or request.title}\n\nRun {request.run_id} on {request.candidate}." + (
+    message = f"{title or request.title}\n\nRun {request.run_id} on {display.model_name(request.candidate)}." + (
         f"\n\nCloses {request.ticket}" if request.ticket else ""
     )
     if key := run_provenance.jira_key(request.provenance):
@@ -1348,10 +1348,10 @@ def _pr_body(request: PublishRequest, summary: pr_summary.Section) -> str:
 
 
 def _run_lines(request: PublishRequest) -> list[str]:
-    """The run's lines in the description: the run, its pair, the task's spend, and the run's provenance."""
+    """The run's lines in the description: the run, its model, the task's spend, and the run's provenance."""
     return [
         f"- Run: `{request.run_id}`",
-        f"- Harness profile and model: `{request.candidate}`",
+        f"- Model: `{display.model_name(request.candidate)}`",
         f"- Model spend for the task so far: {display.money(request.spent_usd)}",
         *run_provenance.pr_lines(request.provenance),
     ]
@@ -3781,7 +3781,7 @@ async def post_review(request: PostReviewRequest) -> str:
     )
     body = "\n".join(
         [
-            f"**Muxxy review, round {request.round_no}**: `{verdict}`, by `{request.reviewer}`",
+            f"**Muxxy review, round {request.round_no}**: `{verdict}`, by `{display.model_name(request.reviewer)}`",
             "",
             summary,
         ]

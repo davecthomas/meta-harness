@@ -31,8 +31,9 @@ test("each round shows its verdict, findings linked at the reviewed commit, and 
   const first = screen.getByTestId("review-1");
   // The verdict and the reviewer read in words, not as the service names them.
   expect(within(first).getByText("Changes requested")).toBeTruthy();
-  expect(within(first).getByTestId("candidate-name").textContent).toBe("claude-opus-5-5, profile pi-review");
-  expect(within(first).getByTestId("candidate-name").getAttribute("title")).toBe("harness:pi-review/claude:claude-opus-5-5");
+  // The reviewer is its model's name alone: the record's pair shows nowhere, a hover included.
+  expect(within(first).getByTestId("candidate-name").textContent).toBe("claude-opus-5-5");
+  expect(first.innerHTML).not.toContain("pi-review");
   expect(within(screen.getByTestId("review-2")).getByText("Clean")).toBeTruthy();
   expect(within(first).getByText("a.py:3").getAttribute("href")).toBe("https://github.com/o/r/blob/abc1234ff/a.py#L3");
   expect(within(first).getByText("docs/a.md:7").getAttribute("href")).toBe("https://github.com/o/r/blob/abc1234ff/docs/a.md?plain=1#L7");
@@ -52,14 +53,15 @@ test("a review names the exact model version, the time and the request ID in pla
     </MantineProvider>,
   );
   const known = screen.getByTestId("review-1");
-  expect(within(known).getByTestId("model-call").textContent).toBe(`claude-opus-5-5-20260115, profile pi-review${dateTimeWithZone(at)}Request ID 0b3f8c1d2e4a`);
+  expect(within(known).getByTestId("model-call").textContent).toBe(`claude-opus-5-5-20260115${dateTimeWithZone(at)}Request ID 0b3f8c1d2e4a`);
   // The model and the time each show once.
-  expect(within(known).getAllByTestId("candidate-name")).toHaveLength(1);
+  expect(within(known).queryByTestId("candidate-name")).toBeNull();
+  expect(known.innerHTML).not.toContain("pi-review");
   expect(known.textContent).not.toContain(dateTimeWithZone(reviewed_at));
-  // A review with no known call keeps the pair and the time it was posted.
+  // A review with no known call names the model it was sent to, and the time it was posted.
   const old = screen.getByTestId("review-2");
   expect(within(old).queryByTestId("model-call")).toBeNull();
-  expect(within(old).getByTestId("candidate-name").textContent).toBe("claude-opus-5-5, profile pi-review");
+  expect(within(old).getByTestId("candidate-name").textContent).toBe("claude-opus-5-5");
   expect(old.textContent).toContain(dateTimeWithZone(reviewed_at));
 });
 

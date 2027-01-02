@@ -1,7 +1,8 @@
 import { Badge, Text, Tooltip } from "@mantine/core";
+import { modelName } from "../../display";
 
 // Plain words for the values a task's Reviews and Attempts tabs show, in place of the service's own names:
-// a review's verdict, how an attempt ended, and the harness profile and model that did the work.
+// a review's verdict, how an attempt ended, and the model that did the work.
 
 interface Words {
   label: string;
@@ -54,24 +55,9 @@ export function DecisionBadge({ decision }: { decision: string }) {
   return <WordBadge words={wordsFor(DECISIONS, decision)} />;
 }
 
-// The parts of harness:<profile>/<engine>:<model>, the pair that names who ran a review or an attempt.
-export function candidateParts(pair: string): { profile: string; engine: string; model: string } {
-  const [profile, ...rest] = pair.replace(/^harness:/, "").split("/");
-  const inner = rest.join("/");
-  const colon = inner.indexOf(":");
-  return { profile: profile ?? "", engine: colon < 0 ? "" : inner.slice(0, colon), model: colon < 0 ? inner : inner.slice(colon + 1) };
-}
-
-// Who did the work, as its model and its harness profile; the pair as the configuration writes it is the
-// hover text, for finding it under Configuration. model: the exact version that answered, in place of the pair's model.
-export function CandidateName({ pair, model: answered, size = "xs" }: { pair: string | null | undefined; model?: string; size?: "xs" | "sm" }) {
+// Who did the work: the model that ran a review or an attempt, by its name alone (display.ts modelName). The record
+// names it with the settings it ran on, which only Configuration shows.
+export function CandidateName({ pair, size = "xs" }: { pair: string | null | undefined; size?: "xs" | "sm" }) {
   if (!pair) return null;
-  const { profile, model: asked } = candidateParts(pair);
-  const model = answered || asked;
-  if (!profile || !model) return <Text size={size} c="dimmed" ff="monospace">{pair}</Text>;
-  return (
-    <Text size={size} c="dimmed" title={pair} data-testid="candidate-name">
-      <Text span size={size} ff="monospace" style={{ overflowWrap: "anywhere" }}>{model}</Text>, profile <Text span size={size} ff="monospace">{profile}</Text>
-    </Text>
-  );
+  return <Text size={size} c="dimmed" ff="monospace" style={{ overflowWrap: "anywhere" }} data-testid="candidate-name">{modelName(pair)}</Text>;
 }

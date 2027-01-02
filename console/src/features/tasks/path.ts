@@ -209,13 +209,6 @@ const SECURITY_TEMPLATE = /^security-/;
 export const CONFLICT_FIX = /The branch conflicts with origin\//;
 export const CONFLICT_FIX_TITLE = "Resolving the merge conflict";
 
-// "harness:pi-careful/claude:claude-opus-5-5" as "pi-careful · claude-opus-5-5".
-export function candidateName(candidate: string): string {
-  const [harness, model] = candidate.split("/");
-  if (!model) return candidate;
-  return `${harness.replace(/^harness:/, "")} · ${model.split(":").at(-1)}`;
-}
-
 // How long a step took, or has taken so far.
 export function took(step: Step, now = Date.now()): number {
   return (step.before ?? 0) + (step.end ? Date.parse(step.end) : now) - Date.parse(step.start);

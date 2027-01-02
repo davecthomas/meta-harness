@@ -3,10 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { Badge, Code, Collapse, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconFile, IconRobot, IconSettings } from "@tabler/icons-react";
 import type { MhEvent } from "../../api";
-import { callDuration, money } from "../../display";
+import { callDuration, modelName, modelNames, money } from "../../display";
 import { ModelCall } from "../../components/ModelCall";
 import { ToolCall } from "../../components/ToolCall";
-import { callOf, callTitle, modelCallText, modelName } from "../../toolCalls";
+import { callModel, callOf, callTitle, modelCallText } from "../../toolCalls";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
 import { summaryLine } from "./summaries";
@@ -83,10 +83,10 @@ export function entries(events: MhEvent[]): Entry[] {
         if (turn && p.text) turn.text = String(p.text);
         break;
       case "task_routed":
-        out.push({ kind: "status", position: e.position, text: `Routed to tier ${p.tier}`, hidden: (p.candidates ?? []).join(", "), error: false });
+        out.push({ kind: "status", position: e.position, text: `Routed to tier ${p.tier}`, hidden: modelNames(p.candidates ?? []), error: false });
         break;
       case "attempt_finished":
-        out.push({ kind: "status", position: e.position, text: `Attempt ${p.attempt}: ${p.decision}, ${money(p.spent_usd)}`, raw: recorded(p, "detail"), hidden: String(p.candidate ?? ""), error: p.decision !== "finished" && !handedOver(p) });
+        out.push({ kind: "status", position: e.position, text: `Attempt ${p.attempt}: ${p.decision}, ${money(p.spent_usd)}`, raw: recorded(p, "detail"), hidden: modelName(String(p.candidate ?? "")), error: p.decision !== "finished" && !handedOver(p) });
         turn = null;
         break;
       case "run_finished":
@@ -183,7 +183,7 @@ function ModelLine({ e }: { e: MhEvent }) {
     <Group gap={8}>
       <IconRobot size={14} />
       <Text size="xs" c="dimmed">Model call · {modelCallText(p)}</Text>
-      <Details label="Model">{call ? <ModelCall call={call} /> : modelName(p)}</Details>
+      <Details label="Model">{call ? <ModelCall call={call} /> : callModel(p)}</Details>
     </Group>
   );
 }

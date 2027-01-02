@@ -665,7 +665,7 @@ def test_each_reader_takes_its_setting_on_its_next_use(monkeypatch):
     assert sandbox.services_for({}) == ("postgres",) and sandbox.services_for({"services": []}) == ()
     assert provenance_headers.wanted("acme/not-listed") is False
     context = provenance_headers.Context(run_id="t-1:run-1", candidate="harness:x/y:z")
-    assert provenance_headers.render(context) == "Made in t-1:run-1 by harness:x/y:z."
+    assert provenance_headers.render(context) == "Made in t-1:run-1 by z.", "the header names the model alone"
 
 
 def test_the_tab_is_served_what_it_needs_for_a_number_shown_as_a_switch_and_a_range_that_takes_0(monkeypatch):

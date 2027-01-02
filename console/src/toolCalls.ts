@@ -2,7 +2,7 @@
 
 import { JSON_CODE, languageOfPath, SHELL, SHELL_WORD } from "./code/languages";
 import { codePart, languageOfOutput, linesFrom, numberedLines, type Part } from "./code/parts";
-import { callDuration, money, numberShort } from "./display";
+import { callDuration, modelName, money, numberShort } from "./display";
 
 // How many lines of an output show before the rest folds away.
 export const OUTPUT_LINES = 6;
@@ -142,9 +142,14 @@ export function outputText(output: unknown): OutputText {
   return { first: all.slice(0, OUTPUT_LINES), rest: all.slice(OUTPUT_LINES), cut };
 }
 
-// A call's model: the exact version that answered, and <engine>:<model> as it was asked for when the event names none.
-export function modelName(p: Record<string, any>): string {
-  return p.model_version || (p.engine ? `${p.engine}:${p.model}` : String(p.model));
+// The model a call asked for, by its name alone: its event holds the engine and the model apart.
+export function askedModel(p: Record<string, any>): string {
+  return modelName(p.engine ? `${p.engine}:${p.model}` : String(p.model));
+}
+
+// A call's model: the exact version that answered, and the model it asked for when the event names none.
+export function callModel(p: Record<string, any>): string {
+  return p.model_version || askedModel(p);
 }
 
 // The model call that made something, as an API serves it under `provenance` (src/meta_harness/call_provenance.py shown).

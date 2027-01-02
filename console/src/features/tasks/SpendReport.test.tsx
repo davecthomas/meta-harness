@@ -37,6 +37,8 @@ test("the spend tab shows each run's kind, turns, tokens and cost, marks the mos
   show(SPEND);
   const first = await screen.findByTestId("spend-run-1");
   expect(first.textContent).toContain("task");
+  // The run's model by its name alone.
+  expect(first.children[2].textContent).toBe("claude-opus-5-5");
   expect(first.textContent).toContain("70");
   expect(first.textContent).toContain("8.1M");
   expect(first.textContent).toContain("86%");

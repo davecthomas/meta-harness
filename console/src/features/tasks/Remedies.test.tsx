@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -264,4 +264,20 @@ test("the Configuration remedy says Change to a viewer who changes the kind and 
   const link = screen.getByTestId("config-link");
   expect(link.textContent).toBe("See Repositories in Configuration");
   expect(link.getAttribute("href")).toBe("/config?kind=repos");
+});
+
+test.each([
+  ["limit", "Harness profiles", "profiles"],
+  ["config", "Harness profiles", "profiles"],
+  ["grant_refused", "AI models", "ai_models"],
+])("a %s failure's link to %s shows to who can open that page, and a regular user gets none", (kind, page, area) => {
+  const CONFIG: Diagnosis = { kind, summary: "s", cause: "c", fix: "f", remedies: ["config"], detail: "" };
+  // A regular user reads neither page (access_levels.py).
+  show(TASKS, CONFIG, accessOf({ areas: { own_goal: "change", task_policy: "read", repos: "read" } }));
+  expect(screen.queryByTestId("config-link")).toBeNull();
+  expect(screen.queryByText(new RegExp(page))).toBeNull();
+  cleanup();
+  show(TASKS, CONFIG, accessOf({ areas: { [area]: "read" } }));
+  expect(screen.getByTestId("config-link").textContent).toBe(`See ${page} in Configuration`);
+  expect(screen.getByTestId("config-link").getAttribute("href")).toBe(`/config?kind=${area}`);
 });

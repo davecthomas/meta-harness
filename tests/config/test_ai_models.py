@@ -116,7 +116,8 @@ def test_the_page_lists_each_job_once_and_every_model_the_gateway_knows(monkeypa
     app.include_router(config_api.router(lambda: None, lambda: "op@example.com", events=None))
     client = TestClient(app)
 
-    assert client.get("/v1/config/ai-models", headers={"X-MH-Role": "user"}).status_code == 200, "every user reads it"
+    assert client.get("/v1/config/ai-models", headers={"X-MH-Role": "muxxy_dev"}).status_code == 200
+    assert client.get("/v1/config/ai-models", headers={"X-MH-Role": "user"}).status_code == 403, "it names profiles"
     body = client.get("/v1/config/ai-models").json()
     assert [j["key"] for j in body["jobs"]] == list(ai_models.JOB_KEYS)
     assert {j["key"]: j["catalog"] for j in body["jobs"]} == {j.key: j.catalog for j in ai_models.JOBS}

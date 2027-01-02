@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { TIPS } from "../help/tips";
 import { Code, Stack, Text } from "@mantine/core";
 import type { MhEvent } from "../../api";
+import { modelName } from "../../display";
 
 // What a post the meta-harness wrote says it came from: the provenance line at the end of a pull request's
 // description, a review or a comment, or the trailers of a merge commit (run_service/provenance.py). The
@@ -47,7 +48,7 @@ export function provenanceText({ what, provenance: p }: Signed): string {
   const said = [
     p.round && `round ${p.round}`,
     `Muxxy ${p.version}`,
-    p.model && `model ${p.model}`,
+    p.model && `model ${modelName(p.model)}`,
     p.run && `run ${p.run}`,
     p.by && `for ${p.by}`,
   ].filter(Boolean);

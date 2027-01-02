@@ -56,6 +56,10 @@ test("the path is drawn in rows, with the return a review's findings caused and 
   const line = screen.getByTestId("path-totals").textContent ?? "";
   expect(line).toMatch(/: .* working, .* waiting|: .* working ·/);
   expect(screen.getByText(/10 min · \$3\.50/)).toBeTruthy();
+  // Each run's box names its model alone: no box holds the profile it ran on or the engine that called it.
+  expect(within(screen.getByTestId("path-row-0")).getByText("claude-opus-5-5")).toBeTruthy();
+  expect(within(screen.getByTestId("path-row-0")).getByText("gpt-6-sol")).toBeTruthy();
+  expect(document.body.innerHTML).not.toMatch(/pi-(careful|review)|openai-responses/);
 });
 
 test("the drop line and the return connector's right border cover the same pixels", () => {
@@ -168,7 +172,7 @@ test("a box's hover adds what the box does not show: a review's summary and find
   expect(review).toContain("console/src/y.tsx:7: The last name is missing.");
   expect(review).toContain("Click to open round 1 in Reviews.");
   expect(review).not.toContain("t:run-2");
-  expect(review).not.toContain("harness:pi-review");
+  expect(review).not.toContain("pi-review");
   const run = text("t:run-1");
   expect(run).toContain("Its plan, 1 of 2 done:");
   expect(run).toContain("✓ List the refs");
