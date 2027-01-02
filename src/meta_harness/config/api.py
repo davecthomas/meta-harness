@@ -16,9 +16,8 @@
                                           would stop a save, the warnings with their fixes, and what can be replaced
     POST /v1/config/ai-models/draft       the same state for a draft: {document}; it saves nothing
     POST /v1/config/ai-models/replace     replace models in every job, tier and classifier, as one new version:
-                                          {replacements}; with review, a swap that would add a warning saves nothing
-                                          and answers the swapped draft
-    POST /v1/config/ai-models/preview     for a page opened before the deploy: what can take a model's place in a draft
+                                          {replacements}; a swap that would add a warning saves nothing and
+                                          answers the swapped draft
     GET  /v1/config/models                the installed library's prices for Other harnesses
     GET  /v1/config/classifiers           the router classifier's engines, each with its models, for the tier form
     GET  /v1/config/images                the harness images the deployment builds, for a profile's image; 422
@@ -74,12 +73,9 @@ class SaveIn(BaseModel):
 
 class ReplaceIn(BaseModel):
     """The models to replace, each <engine>:<model> with the one that takes its place: a row's `swap`, or
-    `replace_all`, from the page's state."""
+    `replace_all`, from the page's state. The console also sends `review`, which nothing reads."""
 
     replacements: dict[str, str | None] = Field(min_length=1)
-    # True from the page that opens its review with a warning: a swap that would add one then saves nothing. A page
-    # opened before the deploy cannot show a warning and sends none, and its swap saves as a save of its own would.
-    review: bool = False
 
 
 class DraftIn(BaseModel):
@@ -88,12 +84,6 @@ class DraftIn(BaseModel):
     document: dict[str, Any]
     # Swaps to apply to the draft first: a row's `swap`, for a page that holds other unsaved changes.
     replacements: dict[str, str] = Field(default_factory=dict)
-
-
-class PreviewIn(BaseModel):
-    document: replacements.Draft
-    model: str = Field(min_length=1)
-    replacement: str | None = Field(default=None, min_length=1)
 
 
 class SkillIn(BaseModel):
@@ -330,18 +320,11 @@ def router(
         ),
     )
     def every_model(who: str = Depends(operator)) -> dict:
-        """Every model Muxxy uses, by job, as the services read them now, and the page's state for the saved version
-        (ai_models.state). A reader who may not change the AI models gets the state with no warnings, which count
-        the keys other people hold. The fields beside it are the ones a page opened before the deploy reads, and a
-        later pull request removes them."""
+        """The page's state for the saved version (ai_models.state): every model Muxxy uses, by job, and what can be
+        replaced. A reader who may not change the AI models gets it with no warnings, which count the keys other
+        people hold."""
         version, document = store.active_document("ai_models")
-        current = catalog.current()
-        return {
-            **ai_models.page(current),
-            "to_replace": replacements.to_replace(document, current),
-            "version": version,
-            "state": models_state(document, current),
-        }
+        return {"version": version, "state": models_state(document, catalog.current())}
 
     @api.post(
         "/v1/config/ai-models/draft",
@@ -356,15 +339,6 @@ def router(
             document = replacements.swapped(document, body.replacements)
         return {"document": document, "state": models_state(document, current)}
 
-    # It stays for a page opened before the deploy, and a later pull request removes it: the page now sends its
-    # draft to the draft route.
-    @api.post(
-        "/v1/config/ai-models/preview",
-        openapi_extra=spoken.route(spoken.Unspoken("The model picker needs the unsaved draft on the page.")),
-    )
-    def preview_model(body: PreviewIn, who: str = Depends(operator)) -> dict:
-        return replacements.preview(body.document, body.model, body.replacement, catalog.current())
-
     @api.post(
         "/v1/config/ai-models/replace",
         openapi_extra=spoken.route(
@@ -374,18 +348,15 @@ def router(
     def replace_models(body: ReplaceIn, who: str = Depends(operator)) -> dict:
         """Replace the chosen models in every job, tier and classifier, as one new version, checking each choice
         again under the active version's lock. The answer is the saved version with `saved` true and the page's
-        `state`. With `review`, a swap that would add a warning, such as leaving someone without reviews, saves
-        nothing: the answer is `saved` false with the swapped draft as `document` and its `state`, for the page's
-        review. The body without `review` stays for a page opened before the deploy, and a later pull request makes
-        the review the only way."""
-        if body.review:
-            current = catalog.current()
-            active = store.active_document("ai_models")[1]
-            proposed, _ = replacements.replace(active, body.replacements, current)
-            keys = key_sets() if key_sets else {}
-            known = [(w["at"], w["says"]) for w in ai_models.warnings(active, current, keys)]
-            if any((w["at"], w["says"]) not in known for w in ai_models.warnings(proposed, current, keys)):
-                return {"saved": False, "document": proposed, "state": models_state(proposed, current)}
+        `state`. A swap that would add a warning, such as leaving someone without reviews, saves nothing: the answer
+        is `saved` false with the swapped draft as `document` and its `state`, for the page's review."""
+        current = catalog.current()
+        active = store.active_document("ai_models")[1]
+        proposed, _ = replacements.replace(active, body.replacements, current)
+        keys = key_sets() if key_sets else {}
+        known = [(w["at"], w["says"]) for w in ai_models.warnings(active, current, keys)]
+        if any((w["at"], w["says"]) not in known for w in ai_models.warnings(proposed, current, keys)):
+            return {"saved": False, "document": proposed, "state": models_state(proposed, current)}
 
         def update(document: dict[str, Any], kept: catalog.Catalog | None) -> tuple[dict[str, Any], str]:
             proposed, note = replacements.replace(document, body.replacements, kept)

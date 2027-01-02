@@ -1064,7 +1064,6 @@ def _as(role: str) -> dict[str, str]:
 
 
 PAGE = "/v1/config/ai-models"
-PREVIEW = PAGE + "/preview"
 DRAFT = PAGE + "/draft"
 REPLACE = PAGE + "/replace"
 MODELS = "/v1/config/ai_models"
@@ -1114,84 +1113,20 @@ def test_provider_setup_is_known_before_the_gateway_answers(
     }
 
 
-def test_old_model_pickers_offer_only_configured_providers(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_model_pickers_offer_only_configured_providers(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GOOGLE_GEMINI_API_KEY")
     monkeypatch.delenv("ANTHROPIC_API_KEY")
-    page = client.get(PAGE).json()
-    assert "openai-decisions" in page["router_known"]["classifiers"]
-    assert "google-gemini-decisions" not in page["router_known"]["classifiers"]
-    assert "claude:claude-opus-5-5" not in page["router_known"]["tiers"]
-    assert "bedrock:deepseek.v3.2" not in page["known"]
-    assert "anthropic:deepseek.v3.2" not in page["known"]
-    assert "google-gemini:gemini-3.8-flash" not in next(job["known"] for job in page["jobs"] if job["key"] == "report")
+    places = client.get(PAGE).json()["state"]["places"]
+    offered = {place["at"]: {choice["name"] for choice in place["choices"]} for place in places}
+    assert "openai-decisions" in offered["classifier"]
+    assert "google-gemini-decisions" not in offered["classifier"]
+    assert offered["tier:easy"] and "claude:claude-opus-5-5" not in offered["tier:easy"]
+    assert not {"bedrock:deepseek.v3.2", "anthropic:deepseek.v3.2"} & set().union(*offered.values())
+    assert offered["job:report"] and "google-gemini:gemini-3.8-flash" not in offered["job:report"]
     classifiers = client.get("/v1/config/classifiers").json()["engines"]
     assert {e["engine"] for e in classifiers} == {"openai", "openai-responses", "openai-decisions", "jev", "none"}
     embeddings = client.get("/v1/config/embedding-models").json()["models"]
     assert {m["name"] for m in embeddings} == {SEARCH, NEXT_SEARCH}
-
-
-def test_only_an_admin_can_preview_a_swap_and_it_stays_in_the_draft(as_planner: TestClient) -> None:
-    active = as_planner.get(MODELS, headers=_as("admin")).json()
-    old, new = "claude:claude-opus-5-5", "claude:claude-opus-5-6"
-    draft = copy.deepcopy(active["document"])
-    assert new not in draft["allowed"]
-    draft["router"]["tiers"][0]["thinking"] = "high"
-    draft["jobs"]["size"]["models"] = [old]
-    body = {"document": draft, "model": old}
-
-    assert as_planner.post(PREVIEW, json=body, headers=_as("user")).status_code == 403
-    assert as_planner.post(PREVIEW, json=body, headers=_as("muxxy_dev")).status_code == 403
-    choices = as_planner.post(PREVIEW, json=body, headers=_as("admin")).json()["choices"]
-    assert new in choices and old not in choices
-    response = as_planner.post(PREVIEW, json={**body, "replacement": new}, headers=_as("admin"))
-    assert response.status_code == 200, response.text
-    # The shipped names occur only in assignments, including every tier's harness pairs.
-    assert response.json() == {"document": json.loads(json.dumps(draft).replace(old, new))}
-    assert as_planner.get(MODELS, headers=_as("admin")).json() == active
-    saved = as_planner.put(MODELS, json=response.json(), headers=_as("admin"))
-    assert saved.status_code == 200, saved.text
-    assert saved.json()["version"] == 2
-
-
-@pytest.mark.parametrize(
-    ("old", "invalid"),
-    [
-        ("claude:claude-haiku-5-5", "openai-responses:gpt-6-sol"),  # The main classifier uses OpenAI.
-        ("openai-decisions", "openai:gpt-6-sol"),  # Hidden alias.
-        ("openai-decisions", "openai-responses"),  # No named model.
-        ("claude:claude-haiku-4-5", "claude:claude-opus-4-5"),  # Deprecated.
-        (VOICE, VOICE),
-        (VOICE, SEARCH),
-    ],
-)
-def test_preview_refuses_a_pick_it_did_not_offer(client: TestClient, old: str, invalid: str) -> None:
-    body = {"document": client.get(MODELS).json()["document"], "model": old}
-    assert invalid not in client.post(PREVIEW, json=body).json()["choices"]
-    assert client.post(PREVIEW, json={**body, "replacement": invalid}).status_code == 422
-    assert not client.events.events
-
-
-def test_preview_cannot_switch_the_search_model(client: TestClient) -> None:
-    body = {"document": client.get(MODELS).json()["document"], "model": SEARCH, "replacement": NEXT_SEARCH}
-    refused = client.post(PREVIEW, json=body)
-    assert refused.status_code == 422 and ai_models.EMBEDDING_CHANGE in refused.text
-
-
-@pytest.mark.parametrize(
-    "bad",
-    [
-        {"allowed": [[]]},
-        {"jobs": {"plan": {"models": [None]}}},
-        {"jobs": {"unknown": {"models": [VOICE]}}},
-        {"router": {"tiers": [{"name": "easy"}]}},
-        {"router": {"tiers": [{"name": "easy", "models": []}, {"name": "easy", "models": []}]}},
-        {"router": {"tiers": [], "classifier": {"fallbacks": [None]}}},
-    ],
-)
-def test_preview_rejects_malformed_draft_lists(client: TestClient, bad: dict) -> None:
-    draft = {**client.get(MODELS).json()["document"], **bad}
-    response = client.post(PREVIEW, json={"document": draft, "model": VOICE})
-    assert response.status_code == 422, response.text
 
 
 @pytest.fixture
@@ -1205,14 +1140,19 @@ def expiring(client, model_catalog):
     return rows
 
 
+def _going_away(answer: Any) -> list[dict[str, Any]]:
+    """The offers of the page's state for a model its provider is taking away, the most urgent first."""
+    return [row for row in answer.json()["state"]["offers"] if row["standing"]]
+
+
 def test_only_a_sysadmin_can_apply_a_choice_from_the_panel(expiring, as_planner):
     assert as_planner.get("/v1/config/catalog", headers=_as("user")).json()["service_version"] == "3.3.0"
     # A user picks coding models in Settings and never opens the page, which names each model's harness profile.
     assert as_planner.get(PAGE, headers=_as("user")).status_code == 403
-    rows = as_planner.get(PAGE, headers=_as("muxxy_dev")).json()["to_replace"]
-    assert [row["model"]["name"] for row in rows] == [VOICE, SEARCH]
-    assert rows[1]["used_by"] == ["Search goals", "Match what a person asks for"]
-    assert rows[1]["choices"][0]["name"] == NEXT_SEARCH
+    rows = _going_away(as_planner.get(PAGE, headers=_as("muxxy_dev")))
+    assert [row["names"] for row in rows] == [[VOICE], [SEARCH]]
+    assert [place["name"] for place in rows[1]["used_by"]] == ["Search goals", "Match what a person asks for"]
+    assert rows[1]["choices"][0] == NEXT_SEARCH
     body = {"replacements": {SEARCH: NEXT_SEARCH}}
     assert as_planner.post(REPLACE, json=body, headers=_as("user")).status_code == 403
     assert as_planner.post(REPLACE, json=body, headers=_as("muxxy_dev")).status_code == 403
@@ -1240,7 +1180,7 @@ def test_one_save_for_the_chosen_rows_and_no_second_save_from_an_old_page(client
     assert saved["document"]["jobs"]["talk"]["models"] == [NEXT_VOICE]
     assert SEARCH in saved["note"] and NEXT_SEARCH in saved["note"]
     assert VOICE in saved["note"] and NEXT_VOICE in saved["note"]
-    assert client.get(PAGE).json()["to_replace"] == []
+    assert _going_away(client.get(PAGE)) == []
     assert client.post(REPLACE, json=body).status_code == 422
     assert client.get(MODELS).json()["version"] == 2
     assert [(name, payload["version"]) for name, payload, _ in client.events.events] == [("config_changed", 2)]
@@ -1256,7 +1196,7 @@ def test_a_bad_choice_refuses_the_whole_replacement(client, expiring, invalid):
 
 
 def test_a_replacement_no_longer_active_since_the_page_opened_is_refused(client, expiring):
-    assert client.get(PAGE).json()["to_replace"][1]["choices"][0]["name"] == NEXT_SEARCH
+    assert _going_away(client.get(PAGE))[1]["choices"][0] == NEXT_SEARCH
     expiring[NEXT_SEARCH] = dataclasses.replace(expiring[NEXT_SEARCH], status="deprecated")
     result = client.post(REPLACE, json={"replacements": {SEARCH: NEXT_SEARCH}})
     assert result.status_code == 422
@@ -1270,7 +1210,7 @@ def test_a_swap_that_removes_the_only_other_reviewer_saves_when_it_leaves_nobody
     the review instead (tests/config/test_ai_models_state.py)."""
     old = "claude:claude-opus-5-5"
     model_catalog.models[old] = dataclasses.replace(model_catalog.models[old], status="deprecated")
-    result = client.post(REPLACE, json={"replacements": {old: "claude:claude-sonnet-5-5"}, "review": True})
+    result = client.post(REPLACE, json={"replacements": {old: "claude:claude-sonnet-5-5"}})
     assert result.status_code == 200, result.text
     assert result.json()["saved"] is True and result.json()["version"] == 2
     assert result.json()["state"]["warnings"] == []
@@ -1315,10 +1255,9 @@ NO_REVIEWS = "1 person has only an Anthropic key. Their pull requests would get 
 def test_the_page_reads_one_state_for_the_saved_version_and_for_a_draft_which_saves_nothing(page) -> None:
     served = page.get(PAGE).json()
     state = served["state"]
+    assert set(served) == {"version", "state"}
     assert served["version"] == 1 and set(state) == {"places", "problems", "warnings", "offers", "replace_all"}
     assert state["problems"] == [] and state["warnings"] == []
-    # What a page opened before the deploy reads is still there.
-    assert {"jobs", "known", "router_known", "embedding", "to_replace"} <= set(served)
     # The page sends a tier's profile once and its models alone. The answer is the form a save stores.
     draft = page.get(MODELS).json()["document"]
     tier = draft["router"]["tiers"][0]
@@ -1386,6 +1325,38 @@ def test_a_version_whose_only_fault_is_a_missing_reviewer_saves_and_warns_while_
     assert fixed["warnings"] == [] and fixed["problems"] == []
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"jobs": {"plan": {"models": [None]}}},
+        {"jobs": {"unknown": {"models": [VOICE]}}},
+        {"router": {"tiers": [{"name": "easy"}]}},
+        {"router": {"tiers": [{"name": "easy", "models": []}, {"name": "easy", "models": []}]}},
+        {"router": {"tiers": [], "classifier": {"fallbacks": [None]}}},
+    ],
+)
+def test_a_malformed_draft_comes_back_with_what_is_wrong(page, bad: dict[str, Any]) -> None:
+    draft = {**page.get(MODELS).json()["document"], **bad}
+    for body in ({"document": draft}, {"document": draft, "replacements": {VOICE: NEXT_VOICE}}):
+        answer = page.post(DRAFT, json=body)
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["state"]["problems"]
+
+
+def test_a_choice_the_classifiers_cannot_run_is_refused_beside_its_row(page, model_catalog: catalog.Catalog) -> None:
+    """The model can classify, and the version with it in place would have two classifiers on one provider."""
+    old, new = "claude:claude-haiku-5-5", "openai-responses:gpt-6-sol"
+    model_catalog.models[old] = dataclasses.replace(model_catalog.models[old], status="deprecated")
+    assert new in _going_away(page.get(PAGE))[0]["choices"]
+
+    refused = page.post(REPLACE, json={"replacements": {old: new}})
+
+    assert refused.status_code == 422, refused.text
+    (reason,) = refused.json()["detail"]["reasons"]
+    assert reason.startswith(f"{old}: ") and "the same as the main classifier" in reason
+    assert page.get(MODELS).json()["version"] == 1 and not page.events.events
+
+
 def test_replace_everywhere_changes_each_job_tier_and_classifier_in_one_version(page) -> None:
     document = page.get(MODELS).json()["document"]
     document["router"]["classifier"]["fallbacks"][-1] = {"engine": "claude", "model": "claude-opus-5-5"}
@@ -1396,7 +1367,7 @@ def test_replace_everywhere_changes_each_job_tier_and_classifier_in_one_version(
     used = {place["at"] for place in row["used_by"]}
     assert {"job:plan", "job:pr_review", "tier:easy", "tier:complex", "classifier"} <= used
 
-    result = page.post(REPLACE, json={"replacements": row["swap"], "review": True})
+    result = page.post(REPLACE, json={"replacements": row["swap"]})
 
     assert result.status_code == 200, result.text
     saved = result.json()
@@ -1443,7 +1414,7 @@ def test_replace_all_sends_the_states_own_map_and_leaves_out_a_model_that_costs_
     assert {row["model"]: row["costs"] for row in state["offers"]}["gpt-6-sol"] == "more"
     assert len(state["replace_all"]) == 4 and sol not in state["replace_all"]
 
-    result = page.post(REPLACE, json={"replacements": state["replace_all"], "review": True})
+    result = page.post(REPLACE, json={"replacements": state["replace_all"]})
 
     assert result.status_code == 200, result.text
     saved = result.json()
@@ -1455,15 +1426,16 @@ def test_replace_all_sends_the_states_own_map_and_leaves_out_a_model_that_costs_
     assert page.replaced[0][0] == state["replace_all"]
 
 
+# The console sends `review`, which the route takes and does not read.
+@pytest.mark.parametrize("beside", [{}, {"review": True}, {"review": False}], ids=["alone", "review", "no review"])
 def test_a_swap_that_would_leave_a_person_without_reviews_opens_the_review_and_saves_nothing(
-    page, model_catalog: catalog.Catalog
+    page, beside: dict[str, bool]
 ) -> None:
     old = "claude:claude-opus-5-5"
     page.holders[frozenset({"anthropic"})] = 1
     assert page.get(PAGE).json()["state"]["warnings"] == []
-    body = {"replacements": {old: SONNET}}
 
-    held = page.post(REPLACE, json={**body, "review": True})
+    held = page.post(REPLACE, json={"replacements": {old: SONNET}, **beside})
 
     assert held.status_code == 200, held.text
     answer = held.json()
@@ -1471,9 +1443,11 @@ def test_a_swap_that_would_leave_a_person_without_reviews_opens_the_review_and_s
     assert old not in ai_models.named(answer["document"])
     assert [(w["at"], w["says"]) for w in answer["state"]["warnings"]] == [("job:pr_review", NO_REVIEWS)]
     assert page.get(MODELS).json()["version"] == 1 and not page.events.events and not page.replaced
-    # A page opened before the deploy has no review to open: its swap saves, as a save of its own would.
-    saved = page.post(REPLACE, json=body)
-    assert saved.status_code == 200 and saved.json()["version"] == 2 and saved.json()["saved"] is True
+
+
+def test_the_preview_route_is_gone(client: TestClient) -> None:
+    body = {"document": client.get(MODELS).json()["document"], "model": VOICE}
+    assert client.post(PAGE + "/preview", json=body).status_code == 404
 
 
 @pytest.mark.overlapping
@@ -1839,7 +1813,8 @@ def test_no_catalog_blocks_model_changes_including_make_active(
     assert client.put(path, json={"document": edited}).status_code == 200
     monkeypatch.setattr(catalog, "current", lambda conn=None: None)
     assert client.get(path).json()["document"] == edited
-    assert client.get(PAGE).json()["known"] == []
+    state = client.get(PAGE).json()["state"]
+    assert state["places"] and not any(place["choices"] for place in state["places"]) and state["offers"] == []
     refused = client.put(path, json={"document": first})
     rollback = client.post(f"{path}/rollback", json={"version": 1})
     assert refused.status_code == rollback.status_code == 422

@@ -386,7 +386,7 @@ def test_only_people_who_can_change_ai_models_get_the_model_needs_in_order_until
         "claude-opus-4-5 stops working on Jan 22, 2027. Plan a goal and Report on work use it.",
     ]
     assert [n["title"] for n in found] == [
-        row["model"]["name"] for row in replacements.to_replace(document, model_catalog)
+        offer.uses[0].model.name for offer in replacements.offers(document, model_catalog)
     ]
     assert "replace_model" not in _actions(edge, "ana@example.com", "user")
     assert "replace_model" not in _actions(edge, "dev@example.com", "muxxy_dev")

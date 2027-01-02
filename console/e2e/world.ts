@@ -179,7 +179,6 @@ const AI_MODEL_JOBS = {
     { key: "report", name: "Report on work", does: "Writes the Overview's report and each goal's updates.", tool: "", fallback: true, optional: false, many: false },
     { key: "similar_goals", name: "Search goals", does: "Turns a search and each goal's title and description into numbers, to find the goals closest in meaning", tool: "", fallback: false, optional: false, many: false },
   ].map((job) => ({ ...job, catalog: job.key === "similar_goals" ? "embedding" : "completions" })),
-  to_replace: [{ model: CATALOG.models[2], used_by: ["Report on work", "the classifiers"], choices: [CATALOG.models[1], CATALOG.models[0]] }],
 };
 // The AI models page's state for a version, saved or draft, as the service gives it (config/ai_models.py `state`):
 // each tier, each job and the classifiers as a place with what it may take, and what can be replaced. Haiku is going
@@ -633,7 +632,7 @@ export function answer(world: World, url: URL): unknown {
   }
   if (path === "/v1/config/models") return { models: [OPUS, SONNET, HAIKU].map((name) => ({ name, engine: name.split(":")[0], model: name.split(":")[1], status: "priced" })) };
   if (path === "/v1/config/catalog") return CATALOG;
-  if (path === "/v1/config/ai-models") return { ...AI_MODEL_JOBS, version: 2, state: modelsState(AI_MODELS) };
+  if (path === "/v1/config/ai-models") return { version: 2, state: modelsState(AI_MODELS) };
   const kind = /^\/v1\/config\/(\w+)(\/versions)?$/.exec(path);
   // Only the kinds the AI models tab reads have a document here: a tab drawn over an empty one would show nothing.
   if (kind && DOCUMENTS[kind[1]]) return kind[2] ? { versions: configVersions(kind[1]) } : configVersions(kind[1])[0];

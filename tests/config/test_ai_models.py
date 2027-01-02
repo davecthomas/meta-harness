@@ -119,16 +119,15 @@ def test_the_page_lists_each_job_once_and_every_model_the_gateway_knows(monkeypa
     assert client.get("/v1/config/ai-models", headers={"X-MH-Role": "muxxy_dev"}).status_code == 200
     assert client.get("/v1/config/ai-models", headers={"X-MH-Role": "user"}).status_code == 403, "it names profiles"
     body = client.get("/v1/config/ai-models").json()
-    assert [j["key"] for j in body["jobs"]] == list(ai_models.JOB_KEYS)
-    assert {j["key"]: j["catalog"] for j in body["jobs"]} == {j.key: j.catalog for j in ai_models.JOBS}
+    jobs = {p["at"].removeprefix("job:"): p for p in body["state"]["places"] if p["at"].startswith("job:")}
+    assert list(jobs) == list(ai_models.JOB_KEYS)
+    assert {key: place["kind"] for key, place in jobs.items()} == {j.key: j.catalog for j in ai_models.JOBS}
     # The key is the one a saved document holds. The page shows the name.
     assert ai_models.seed()["jobs"]["similar_goals"]["models"]
-    assert next(j["name"] for j in body["jobs"] if j["key"] == "similar_goals") == "Search goals"
-    issue = next(j for j in body["jobs"] if j["key"] == "health_issue")
-    assert issue["many"] and issue["fallback"] and issue["optional"]
-    assert {"claude:claude-opus-5-5", "openai-decisions", "jev:jev-latest", "openai:text-embedding-3-small"} <= set(
-        body["known"]
-    )
+    assert jobs["similar_goals"]["name"] == "Search goals"
+    assert jobs["health_issue"]["many"] and jobs["health_issue"]["optional"]
+    offered = {choice["name"] for place in body["state"]["places"] for choice in place["choices"]}
+    assert {"claude:claude-opus-5-5", "openai-decisions", "jev:jev-latest", "openai:text-embedding-3-small"} <= offered
 
 
 def test_a_model_that_makes_video_is_never_offered_for_a_cost_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -283,7 +282,7 @@ def test_talking_with_muxxy_is_a_job_of_one_speech_model_from_its_own_section():
 def test_a_model_that_takes_and_gives_speech_is_offered_to_talking_and_to_no_run(
     model_catalog: catalog.Catalog,
 ) -> None:
-    speech = model_catalog.known("speech")
+    speech = {name for name, model in model_catalog.models.items() if "speech" in model.kinds}
     assert speech and all(name.startswith("openai-realtime:") for name in speech)
     assert all(model_catalog.models[name].input_per_1m and model_catalog.models[name].output_per_1m for name in speech)
     active = {name for name in speech if model_catalog.models[name].standing == "active"}

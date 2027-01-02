@@ -170,10 +170,6 @@ class Catalog:
                     return Model(name, entry.provider, engine, typed, ("classification",))
         return None
 
-    def known(self, kind: str) -> set[str]:
-        """Include retired names so a saved use can still be identified."""
-        return {name for name, model in self.models.items() if kind in model.kinds}
-
 
 # One part of a model's name that is a version number: 5, 08 or 6.1.
 _NUMBER = re.compile(r"\d+(\.\d+)*")
