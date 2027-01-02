@@ -33,8 +33,8 @@ const TONES = {
 
 export type Tone = keyof typeof TONES;
 
-// What the reader can do about a notice. Every call says it, and none is given for it: a notice with no action does not
-// compile, and nor does one whose control shows only sometimes until it says what the reader does the rest of the time.
+// What the reader can do about a notice. Every call says it, and there is no default: a notice without it does not
+// compile. Nor does one whose control shows only sometimes, until it says what the reader does the rest of the time.
 export type NoticeAction =
   // The notice's controls, the likeliest answer first: a button, a link, or rows that each have their own. The notice
   // draws them under its words, so every box has them in the same place.
@@ -59,7 +59,7 @@ export function Notice({ tone, action, children, ...placed }: Placed & { tone: T
       {isValidElement(action) ? (
         <>
           {children}
-          <Group gap="sm" mt="xs">{action}</Group>
+          <Group gap="sm" mt={children ? "xs" : 0}>{action}</Group>
         </>
       ) : "close" in action ? (
         <Group gap="sm" wrap="nowrap" align="flex-start">

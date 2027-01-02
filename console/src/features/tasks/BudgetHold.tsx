@@ -108,16 +108,18 @@ export function BudgetHold({ task }: { task: Task }) {
   // What answers the hold: the request granted or another limit, the goal's budget when it waits for that, or the end
   // of the task.
   const controls = forGoal ? (
-    <>
+    <Stack gap="sm" w="100%">
       {/* Raises the goal's budget here, which tells this task to look again. */}
       <RaiseGoalBudget
         goalId={task.goal_id!}
         onResumed={(resumed) => void telling.act(goalRaised(resumed))}
       />
-      <ActionButton size="xs" variant="light" action={checking} disabled={busy} doing="Checking…" run={answer()}>{buttonLabel(TASK.check_budget)}</ActionButton>
-      {end("xs")}
-      <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm">Open the goal</Anchor>
-    </>
+      <Group gap="sm">
+        <ActionButton size="xs" variant="light" action={checking} disabled={busy} doing="Checking…" run={answer()}>{buttonLabel(TASK.check_budget)}</ActionButton>
+        {end("xs")}
+        <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm">Open the goal</Anchor>
+      </Group>
+    </Stack>
   ) : raising ? end() : !raises ? (
     <>
       {end()}
