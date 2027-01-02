@@ -81,6 +81,9 @@ class Overrides(BaseModel):
     # runs Muxxy's choice. It stays a list, which a service from before the menus reads, and only `overrides.picks`
     # reads it: a row saved by the checkboxes before them holds harness pairs, one or several.
     models: dict[str, list[str]] = Field(default_factory=dict)
+    # The model this user picked for planning and for reviews, each a list of one as in `models`, which
+    # `overrides.job_picks` reads. It is beside `models` and not in it, since a sysadmin may give a tier any name.
+    job_models: dict[Literal["planning", "reviews"], list[str]] = Field(default_factory=dict)
     # This user's own checks and deploy check for a repo, by the repo's name in lower case.
     repos: dict[str, RepoOverride] = Field(default_factory=dict)
 
@@ -121,40 +124,42 @@ def write(conn: psycopg.Connection, identity: str, settings: UserSettings) -> Us
 
 
 MOVES = Work.for_deployment("settings: move people's own picks of a replaced model")
+# Where a person's overrides keep their picks of a model: by routing tier, and for planning and reviews.
+PICKS = ("models", "job_models")
 
 
 def move_picks(swaps: dict[str, str]) -> dict[str, dict[str, dict[str, list[str]]]]:
     """Changes every person's own pick of a replaced model to the model that took its place, and returns who changed:
-    by person, each tier's pick before and after (`from`, `to`). A pick is one model alone for a tier, saved as
-    <engine>:<model> or as a harness pair, and it keeps its form. A longer list is the person's own order, which is
-    left as it is. swaps: each replaced <engine>:<model> with the one that took its place. It changes other people's
-    rows, so it runs as the deployment's own work."""
+    by person, each pick before and after (`from`, `to`), by its path in their overrides, such as models.easy or
+    job_models.planning. A pick is one model alone, saved as <engine>:<model> or as a harness pair, and it keeps its
+    form. A longer list is the person's own order, which is left as it is. swaps: each replaced <engine>:<model> with
+    the one that took its place. It changes other people's rows, so it runs as the deployment's own work."""
     from meta_harness.config import ai_models
 
     changed: dict[str, dict[str, dict[str, list[str]]]] = {}
     with db.session(MOVES, autocommit=True) as conn, conn.transaction():
         rows = conn.execute(
-            "SELECT identity, settings->'overrides'->'models' FROM planner.user_settings "
-            "WHERE jsonb_typeof(settings->'overrides'->'models') = 'object' FOR UPDATE"
+            "SELECT identity, settings->'overrides' FROM planner.user_settings "
+            "WHERE jsonb_typeof(settings->'overrides') = 'object' FOR UPDATE"
         ).fetchall()
-        for identity, models in rows:
+        for identity, mine in rows:
             moved = {}
-            for tier, picked in models.items():
-                if not isinstance(picked, list) or len(picked) != 1:
-                    continue
-                profile, model = ai_models.split(picked[0])
-                if model in swaps:
-                    new = swaps[model]
-                    moved[tier] = {
-                        "from": picked,
-                        "to": ai_models.pairs({"profile": profile, "models": [new]}) if profile else [new],
-                    }
+            for place in PICKS:
+                saved = mine.get(place) or {}
+                for name, picked in saved.items():
+                    if not isinstance(picked, list) or len(picked) != 1:
+                        continue
+                    profile, model = ai_models.split(picked[0])
+                    if model in swaps:
+                        new = swaps[model]
+                        to = ai_models.pairs({"profile": profile, "models": [new]}) if profile else [new]
+                        moved[f"{place}.{name}"] = {"from": picked, "to": to}
+                        saved[name] = to
             if moved:
-                models = {**models, **{tier: change["to"] for tier, change in moved.items()}}
                 conn.execute(
-                    "UPDATE planner.user_settings SET settings = jsonb_set(settings, '{overrides,models}', %s), "
+                    "UPDATE planner.user_settings SET settings = jsonb_set(settings, '{overrides}', %s), "
                     "updated_at = now() WHERE identity = %s",
-                    (Jsonb(models), identity),
+                    (Jsonb(mine), identity),
                 )
                 changed[identity] = moved
     return changed

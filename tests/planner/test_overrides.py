@@ -552,6 +552,31 @@ def test_a_person_with_only_an_openai_key_sees_an_openai_model_as_muxxys_choice(
     assert defaults["models"] == overrides.allowed_models(TIERS)
 
 
+@pytestmark_db
+def test_settings_serves_planning_and_reviews_and_saves_a_pick_for_each_as_it_is_read(console, monkeypatch):
+    from meta_harness.planner import user_keys_api
+
+    real = config_store.current_document
+    mine_too = {"planning": PLANNERS, "task_policy": REVIEWERS}
+    monkeypatch.setattr(config_store, "current_document", lambda kind: {**real(kind), **mine_too.get(kind, {})})
+    monkeypatch.setattr(user_keys_api, "providers_of", lambda email: ["openai"])
+    ana = f"ana-{uuid.uuid4().hex[:6]}@example.com"
+
+    served = console.get("/v1/me/defaults", headers=_as(ana)).json()["job_models"]
+
+    assert served == overrides.job_choices(PLANNERS, REVIEWERS, ["openai"]), "what her own keys can run"
+    mine = console.get("/v1/me/settings", headers=_as(ana)).json()
+    assert mine["overrides"]["job_models"] == {}, "Muxxy's choice for both"
+    mine["overrides"]["job_models"] = {"planning": ["claude:claude-opus-5-5"], "reviews": ["claude:retired"]}
+    saved = console.put("/v1/me/settings", json=mine, headers=_as(ana))
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["overrides"]["job_models"] == {"planning": ["claude:claude-opus-5-6"]}, (
+        "the newest version the planners name, and no pick for a model the reviewers do not name"
+    )
+    assert overrides.of(ana)["job_models"] == saved.json()["overrides"]["job_models"], "what her work reads"
+    assert console.get("/v1/me/settings", headers=_as(ana)).json()["overrides"] == saved.json()["overrides"]
+
+
 def test_a_repos_settings_are_the_owners_own_where_set_and_the_registrys_otherwise(monkeypatch):
     from meta_harness.planner import repos
 

@@ -62,15 +62,16 @@ def _user(name: str) -> str:
     return f"{name}-{uuid.uuid4().hex[:6]}@example.com"
 
 
-def _picks(person: str, models: dict[str, list[str]]) -> None:
+def _picks(person: str, models: dict[str, list[str]], **job_models: list[str]) -> None:
+    """Saves a person's picks: models by tier, and job_models for planning and reviews."""
     with db.session(DEPLOYMENT, autocommit=True) as conn:
-        saved = settings.UserSettings(overrides=settings.Overrides(models=models))
-        settings.write(conn, person, saved)
+        mine = settings.Overrides.model_validate({"models": models, "job_models": job_models})
+        settings.write(conn, person, settings.UserSettings(overrides=mine))
 
 
-def _saved(person: str) -> dict[str, list[str]]:
+def _saved(person: str, place: str = "models") -> dict[str, list[str]]:
     with db.session(DEPLOYMENT, autocommit=True) as conn:
-        return settings.read(conn, person).overrides.models
+        return getattr(settings.read(conn, person).overrides, place)
 
 
 def _started(owner: str, model: str, status: str = "active") -> str:
@@ -155,6 +156,25 @@ def test_each_pick_of_a_replaced_model_becomes_the_new_one_in_the_form_it_was_sa
             "root@example.com",
         ),
     }
+
+
+def test_a_pick_for_planning_and_one_for_reviews_move_too_and_the_persons_event_names_both() -> None:
+    ana, bo = _user("ana"), _user("bo")
+    _picks(ana, {"easy": [LUNA]}, planning=[OLD], reviews=[OLD])
+    _picks(bo, {}, planning=[LUNA])
+    events = Events()
+
+    model_swaps.after(events, {OLD: NEW}, {"version": 7}, "root@example.com")
+
+    assert _saved(ana, "job_models") == {"planning": [NEW], "reviews": [NEW]}
+    assert _saved(ana) == {"easy": [LUNA]} and _saved(bo, "job_models") == {"planning": [LUNA]}, "the rest stays"
+    change = {"from": [OLD], "to": [NEW]}
+    assert [payload for payload, _ in events.of("user_settings_changed")] == [
+        {
+            "changes": {"overrides.job_models.planning": change, "overrides.job_models.reviews": change},
+            "owner": ana,
+        }
+    ]
 
 
 def test_a_moved_pick_is_what_the_persons_next_work_reads() -> None:
