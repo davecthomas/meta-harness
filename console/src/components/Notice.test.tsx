@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test } from "vitest";
 import { theme } from "../theme";
@@ -17,6 +17,19 @@ test.each<[Tone, string]>([["info", "blue"], ["quiet", "gray"], ["warning", "yel
   const notice = screen.getByTestId("notice");
   expect(notice.getAttribute("style") ?? "").toContain(`-${color}-`);
   expect(notice.textContent).toBe("A titleSome words");
+});
+
+test("a notice that can be closed has an X beside its words that sends the close, and one that cannot has none", async () => {
+  let closed = 0;
+  const { rerender } = render(<MantineProvider theme={theme}><Notice tone="quiet" close={() => { closed += 1; }}>Some words</Notice></MantineProvider>);
+  const x = screen.getByRole("button", { name: "Close" });
+  // An icon with no words: words in it are what a long notice squeezed out of sight.
+  expect(x.textContent).toBe("");
+  expect(x.querySelector("svg")).toBeTruthy();
+  fireEvent.click(x);
+  await waitFor(() => expect(closed).toBe(1));
+  rerender(<MantineProvider theme={theme}><Notice tone="quiet">Some words</Notice></MantineProvider>);
+  expect(screen.queryByRole("button")).toBeNull();
 });
 
 test("only the shared piece draws an Alert", () => {
