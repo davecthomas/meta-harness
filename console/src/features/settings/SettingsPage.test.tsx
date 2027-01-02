@@ -407,6 +407,22 @@ test("a pick the sysadmin lists only for easier tasks is saved with a warning, a
   await waitFor(() => expect(section.textContent).not.toContain("The sysadmin chose"));
 });
 
+test("the order and the warning follow a pick while it is still being saved", async () => {
+  codingModels(undefined);
+  const complex = await menu("Complex tasks: Muxxy's choice");
+  const answers = globalThis.fetch;
+  // The save never lands.
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (init?.method === "PUT" ? new Promise(() => undefined) : answers(url, init)));
+
+  fireEvent.click(complex);
+  fireEvent.click(await option("Complex tasks", /^sonnet/));
+
+  await menu("Complex tasks: sonnet");
+  const section = screen.getByTestId("coding-models");
+  expect(section.textContent).toContain("If it's unavailable, Muxxy tries opus.");
+  expect(section.textContent).toContain("The sysadmin chose sonnet only for standard tasks.");
+});
+
 test("a service from before the order shows the menus with no line and no warning under them", async () => {
   codingModels({ complex: ["claude:sonnet"] }, { ...CODING, tiers: CODING.tiers.map(({ name, description, choice }) => ({ name, description, choice })) });
 

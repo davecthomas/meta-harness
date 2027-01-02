@@ -33,9 +33,10 @@ function cheapestFirst(models: MenuModel[]): MenuModel[] {
 const named = (tier: string) => `${tier.charAt(0).toUpperCase()}${tier.slice(1)} tasks`;
 
 // What follows a menu's pick: the models tried after it, and a warning when the sysadmin lists the pick for easier
-// tasks alone. A pick the person's keys cannot run reads as Muxxy's choice, as the menu shows it.
-function AfterPick({ tier, picked, offered }: { tier: CodingTier; picked: string | undefined; offered: string[] }) {
-  const pick = picked && offered.includes(picked) ? picked : null;
+// tasks alone. picked: what the menu shows, so both follow a pick while it is being saved. A pick the person's keys
+// cannot run reads as Muxxy's choice, as the menu shows it.
+function AfterPick({ tier, picked, offered }: { tier: CodingTier; picked: string; offered: string[] }) {
+  const pick = offered.includes(picked) ? picked : null;
   const next = (tier.models ?? []).filter((model) => model !== (pick ?? tier.choice));
   const easier = pick ? tier.weaker?.[pick] : undefined;
   return (
@@ -78,19 +79,19 @@ export function CodingModels({ picked, coding, onPick }: {
               <Text fw={600}>{named(tier.name)}</Text>
               {tier.description && <Text size="sm" c="dimmed">{tier.description}</Text>}
             </div>
-            <Stack gap="xs">
-              <InlineField
-                kind="menu"
-                label={named(tier.name)}
-                value={picked[tier.name]?.[0] ?? ""}
-                showSaved
-                onCommit={(model, run) => onPick(tier.name, model, run)}
-                input={(menu) => (
+            <InlineField
+              kind="menu"
+              label={named(tier.name)}
+              value={picked[tier.name]?.[0] ?? ""}
+              showSaved
+              onCommit={(model, run) => onPick(tier.name, model, run)}
+              input={(menu) => (
+                <Stack gap="xs">
                   <ModelMenu label={named(tier.name)} models={models} first={{ label: "Muxxy's choice", model: tier.choice ? priced(tier.choice) : null }} {...menu} />
-                )}
-              />
-              <AfterPick tier={tier} picked={picked[tier.name]?.[0]} offered={coding?.models ?? []} />
-            </Stack>
+                  <AfterPick tier={tier} picked={menu.value} offered={coding?.models ?? []} />
+                </Stack>
+              )}
+            />
           </SimpleGrid>
         </Fragment>
       ))}
