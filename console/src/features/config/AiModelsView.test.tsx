@@ -5,10 +5,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { AccessProvider, accessOf } from "../../access";
 import type { ModelOffer } from "./api";
 import { ConfigPage } from "./ConfigPage";
-import { fakeModels, SAVED, type FakeModels } from "./fakeModels";
+import { fakeModels, SAVED, type FakeModels } from "./testModels";
 import { theme } from "../../theme";
 
-// Configuration, AI models, drawn from the state the service gives (fakeModels.ts stands in for the service).
+// Configuration, AI models, drawn from the state the service gives (testModels.ts stands in for the service).
 
 const respond = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 const KINDS = { source: "db", kinds: [{ kind: "ai_models", title: "AI models", description: "Every model.", version: 1, edited_by: "seed", created_at: "2026-11-07T23:00:00Z" }] };

@@ -7,11 +7,11 @@ import { AccessProvider, accessOf } from "../../access";
 import { ConfigPage, KindPanel } from "./ConfigPage";
 import { theme } from "../../theme";
 import { forget } from "../../data";
-import { CATALOG, SAVED, stateOf, VERSION } from "./fakeModels";
+import { CATALOG, SAVED, stateOf, VERSION } from "./testModels";
 import { KEPT_TAB } from "./keptTab";
 
 // The AI models tab is the example of what every kind's panel does: stage, review, save, roll back. Its page is
-// drawn from the state the service gives (AiModelsView.test.tsx), which fakeModels.ts stands in for here.
+// drawn from the state the service gives (AiModelsView.test.tsx), which testModels.ts stands in for here.
 const MODELS = SAVED;
 
 // The answers of the two routes the AI models page reads its state from, for the version `saved`. A draft is
