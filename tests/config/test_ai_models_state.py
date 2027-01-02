@@ -153,6 +153,21 @@ def test_every_problem_and_warning_names_a_place_the_state_lists() -> None:
     assert {row["name"] for row in places["job:talk"]["choices"]} == {"openai-realtime:gpt-realtime-2.1"}
 
 
+def test_search_goals_alone_is_marked_as_changed_by_a_replacement_and_a_draft_that_changes_it_has_a_problem(
+    model_catalog: catalog.Catalog,
+) -> None:
+    active = made()
+    draft = deepcopy(active)
+    for key in ("similar_goals", "talk_find"):
+        draft["jobs"][key]["models"] = ["openai:text-embedding-3-large"]
+
+    state = ai_models.state(draft, OTHERS, model_catalog, {}, ai_models.Snapshot(active, model_catalog))
+
+    assert [place["at"] for place in state["places"] if place["replace_only"]] == ["job:similar_goals"]
+    # The job the page gives no menu is the one a save refuses. The other embedding job takes its new model.
+    assert state["problems"] == [{"at": "job:similar_goals", "says": ai_models.EMBEDDING_CHANGE}]
+
+
 def test_a_draft_too_broken_to_read_says_why_and_shows_no_places() -> None:
     state = ai_models.state({"jobs": []}, OTHERS, catalog.current(), _one("anthropic"))
 

@@ -202,7 +202,7 @@ function modelsState(document: ModelsDocument) {
     })),
     ...AI_MODEL_JOBS.jobs.map((job) => ({
       at: `job:${job.key}`, name: job.name, does: job.does, kind: job.catalog, models: document.jobs[job.key]?.models ?? [], profile: document.jobs[job.key]?.profile ?? null,
-      many: job.many, optional: job.optional, choices: CHOICES[job.catalog],
+      many: job.many, optional: job.optional, replace_only: job.key === "similar_goals", choices: CHOICES[job.catalog],
     })),
     {
       at: "classifier", name: "Classifiers", does: "Read each task and say which kind it is. Muxxy tries them in order", kind: "classification",
@@ -213,7 +213,7 @@ function modelsState(document: ModelsDocument) {
   const uses = places.filter((place) => place.models.includes(HAIKU)).map((place) => ({ at: place.at, name: place.name }));
   const price = { input_per_1m: "2", output_per_1m: "10" };
   const offers = uses.length
-    ? [{ model: HAIKU.split(":")[1], provider: "anthropic", names: [HAIKU], to: SONNET.split(":")[1], swap: { [HAIKU]: SONNET }, price, to_price: price, costs: "same", used_by: uses, keeps: [], standing: "deprecated", sunset_date: "2027-03-01", choices: [] }]
+    ? [{ model: HAIKU.split(":")[1], provider: "anthropic", names: [HAIKU], to: SONNET.split(":")[1], swap: { [HAIKU]: SONNET }, price, to_price: price, costs: "same", used_by: uses, keeps: [], standing: "deprecated", sunset_date: "2027-03-01", choices: [], saves_alone: uses.some((use) => use.at === "job:similar_goals") }]
     : [];
   return { places, problems: [], warnings: [], offers, replace_all: uses.length ? { [HAIKU]: SONNET } : {} };
 }

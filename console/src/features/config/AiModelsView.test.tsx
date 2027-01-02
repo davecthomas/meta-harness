@@ -72,7 +72,7 @@ test("the page draws each tier and each job from the places the service gives, e
   expect(review.getByRole("button", { name: /Review a pull request/ }).textContent).toBe("Review a pull requestclaude-sonnet-4, then gpt-6-sol");
   expect((await place("job:talk")).getByRole("button").textContent).toBe("Talk with MuxxyOff");
   // The places come in the service's order.
-  expect(screen.getAllByTestId(/^place-(tier|job)/).map((box) => box.dataset.testid)).toEqual(["place-tier:easy", "place-tier:standard", "place-job:plan", "place-job:pr_review", "place-job:similar_goals", "place-job:talk"]);
+  expect(screen.getAllByTestId(/^place-(tier|job)/).map((box) => box.dataset.testid)).toEqual(["place-tier:easy", "place-tier:standard", "place-job:plan", "place-job:pr_review", "place-job:similar_goals", "place-job:talk_find", "place-job:talk"]);
   await moreSettings();
   expect(within(await screen.findByTestId("classifier-models")).getAllByTestId("place-model").map((row) => row.textContent)).toEqual(["1openai-decisions"]);
 });
@@ -152,6 +152,19 @@ test("a place that takes several models moves one up and removes one, and a plac
   fireEvent.click(open.getByRole("option", { name: "voice-2" }));
   await waitFor(() => expect(fake.drafts[fake.drafts.length - 1].document.jobs.talk.models).toEqual(["openai-realtime:voice-2"]));
   expect(await screen.findByText("2 changes not saved yet")).toBeTruthy();
+});
+
+test("a job whose model changes only through a replacement shows its name and price with no menu, and another job of the same kind keeps its menu", async () => {
+  page(fakeModels());
+
+  fireEvent.click((await place("job:similar_goals")).getByRole("button", { name: /Search goals/ }));
+  const search = await place("job:similar_goals");
+  expect(search.getByText("Finds goals by meaning.")).toBeTruthy();
+  expect(search.getByText("$0.02 in")).toBeTruthy();
+  // Its one button opens and closes the job.
+  expect(search.getAllByRole("button").map((button) => button.textContent)).toEqual(["Search goalsembed-2"]);
+  fireEvent.click((await place("job:talk_find")).getByRole("button", { name: /Match what a person asks for/ }));
+  expect((await place("job:talk_find")).getByRole("button", { name: "Match what a person asks for: Off" })).toBeTruthy();
 });
 
 test("the panel lists each model that can be replaced with its newer version, both prices, what it costs and every place that uses it", async () => {
@@ -235,14 +248,14 @@ test("Replace all sends what the service put in it, which leaves out a row that 
 test("a model going away says when, and one with no newer version is replaced by a pick from its own list", async () => {
   const going: ModelOffer = {
     ...NEWER, to: null, swap: {}, to_price: null, costs: null, standing: "deprecated", sunset_date: "2027-03-01", choices: ["claude:claude-sonnet-5", "openai-responses:gpt-6-sol"],
-    used_by: [{ at: "job:similar_goals", name: "Search goals" }],
+    used_by: [{ at: "job:similar_goals", name: "Search goals" }], saves_alone: true,
   };
   const fake = page(fakeModels({ offers: offered(going) }));
 
   const row = within(await screen.findByTestId("offer"));
   expect(screen.getByRole("heading", { name: "1 model you use is going away" })).toBeTruthy();
   expect(row.getByText("Deprecated. Stops working Mar 1, 2027.")).toBeTruthy();
-  // A change of the embedding model says what it costs.
+  // A change of the model that finds goals says what it costs.
   expect(row.getByText(/The first search after the switch rebuilds the embeddings/)).toBeTruthy();
   // Nothing is sent until a replacement is picked.
   expect((row.getByRole("button", { name: "Replace claude-sonnet-4 everywhere" }) as HTMLButtonElement).disabled).toBe(true);
@@ -252,11 +265,14 @@ test("a model going away says when, and one with no newer version is replaced by
   await waitFor(() => expect(fake.replaced).toEqual([{ replacements: { "claude:claude-sonnet-4": "openai-responses:gpt-6-sol" }, review: true }]));
 });
 
-test("with changes not saved yet, an embedding model's replacement waits for them, and the row says what to do", async () => {
-  const going: ModelOffer = {
-    ...NEWER, to: null, swap: {}, to_price: null, costs: null, standing: "deprecated", sunset_date: "2027-03-01", choices: ["openai-responses:gpt-6-sol"],
-    used_by: [{ at: "job:similar_goals", name: "Search goals" }],
-  };
+// An embedding model going away, whose replacement is picked.
+const EMBEDDING: ModelOffer = {
+  ...NEWER, to: null, swap: {}, to_price: null, costs: null, standing: "deprecated", sunset_date: "2027-03-01", choices: ["openai-responses:gpt-6-sol"],
+  used_by: [{ at: "job:talk_find", name: "Match what a person asks for" }],
+};
+
+test("with changes not saved yet, a replacement that saves alone waits for them, and the row says what to do", async () => {
+  const going: ModelOffer = { ...EMBEDDING, used_by: [{ at: "job:similar_goals", name: "Search goals" }], saves_alone: true };
   const fake = page(fakeModels({ offers: () => [going] }));
 
   const row = within(await screen.findByTestId("offer"));
@@ -266,11 +282,29 @@ test("with changes not saved yet, an embedding model's replacement waits for the
   fireEvent.click(row.getByRole("button", { name: "Replace claude-sonnet-4 with" }));
   fireEvent.click((await list("Replace claude-sonnet-4 with")).getByRole("option", { name: /^gpt-6-sol/ }));
 
-  // A draft cannot carry it: the service saves a new embedding model only as a replacement.
+  // A draft cannot carry it: the service saves it only as a version of its own.
   expect(row.getByText("Save or discard your changes first. This replacement saves by itself.")).toBeTruthy();
   expect((row.getByRole("button", { name: "Replace claude-sonnet-4 everywhere" }) as HTMLButtonElement).disabled).toBe(true);
   expect(fake.replaced).toEqual([]);
   expect(fake.drafts.some((draft) => draft.replacements)).toBe(false);
+});
+
+// EMBEDDING has no `saves_alone`, as a service from before the field serves it, and its place is an embedding one: the
+// page goes by the field alone.
+test("with changes not saved yet, an embedding model's replacement the service does not mark is staged with them, and the row says nothing of goals", async () => {
+  const fake = page(fakeModels({ offers: () => [EMBEDDING] }));
+
+  const row = within(await screen.findByTestId("offer"));
+  expect(row.queryByText(/rebuilds the embeddings/)).toBeNull();
+  fireEvent.click((await place("tier:easy")).getByRole("button", { name: "Remove gemini-4-hydrogen from Easy tasks" }));
+  await screen.findByText("1 change not saved yet");
+  fireEvent.click(row.getByRole("button", { name: "Replace claude-sonnet-4 with" }));
+  fireEvent.click((await list("Replace claude-sonnet-4 with")).getByRole("option", { name: /^gpt-6-sol/ }));
+  expect(row.queryByText(/Save or discard your changes first/)).toBeNull();
+  fireEvent.click(row.getByRole("button", { name: "Replace claude-sonnet-4 everywhere" }));
+
+  await waitFor(() => expect(fake.drafts.find((draft) => draft.replacements)?.replacements).toEqual({ "claude:claude-sonnet-4": "openai-responses:gpt-6-sol" }));
+  expect(fake.replaced).toEqual([]);
 });
 
 test("a warning shows at the top and at its place, and its button stages the version the service made with the fix", async () => {

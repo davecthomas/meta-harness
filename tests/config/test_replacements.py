@@ -288,6 +288,27 @@ def test_the_inherited_embedding_model_is_in_use_and_the_swap_becomes_the_jobs_o
     assert changed["jobs"]["similar_goals"]["models"] == ["openai:text-embedding-3-large"]
 
 
+@pytest.mark.parametrize(
+    ("old", "jobs", "alone"),
+    [
+        (EMBED, ["similar_goals"], True),
+        (EMBED, ["similar_goals", "talk_find"], True),
+        # An embedding model that Search goals does not use is a model like any other.
+        (EMBED, ["talk_find"], False),
+        (OLD, ["report", "plan"], False),
+    ],
+)
+def test_an_offer_says_its_replacement_saves_alone_only_when_search_goals_uses_the_model(
+    model_catalog: Catalog, old: str, jobs: list[str], alone: bool
+) -> None:
+    model_catalog.models[old] = changed_model(model_catalog.models[old], status="deprecated")
+    document = {"jobs": {key: {"models": [old]} for key in jobs}}
+
+    (row,) = [offer.served() for offer in offers(document, model_catalog)]
+
+    assert row["saves_alone"] is alone
+
+
 @pytest.mark.parametrize("choice", [OLD, RETIRED, "missing:model", EMBED, "openai-decisions:gpt-6-luna", ""])
 def test_a_choice_that_cannot_do_the_work_cannot_be_saved(model_catalog: Catalog, choice: str) -> None:
     document = {"jobs": {"report": {"models": [OLD]}}}
