@@ -55,6 +55,9 @@ class Job:
     many: bool = False
     # The kind of work this job needs from the gateway.
     catalog: str = "completions"
+    # True when no draft may change the model: a replacement does, saved as a version of its own, and so does making an
+    # earlier version active. The page gives the job no menu, and the offer for its model says that it saves alone.
+    replace_only: bool = False
 
 
 # The jobs, in the order the page lists them. The coding tiers and the classifiers are the router's.
@@ -121,13 +124,15 @@ JOBS: tuple[Job, ...] = (
         many=True,
     ),
     # `upgraded` supplies the model an older empty job inherits from Planning. Saved documents and recorded costs hold
-    # its key.
+    # its key. replace_only: each goal's kept vector was made by this model, so a new one makes them all again
+    # (planner/goal_search.py).
     Job(
         "similar_goals",
         "Search goals",
         "Turns a search and each goal's title and description into numbers, to find the goals closest in meaning",
         fallback=False,
         catalog="embedding",
+        replace_only=True,
     ),
     # One model: two embedding models' numbers cannot be compared. optional: with none, a request is matched by
     # its words. The deployment pays for it (user_keys_api.DEPLOYMENT_PAYS).
@@ -380,7 +385,10 @@ REQUIRED = {
     "speech": "voice model",
     "classification": "classifier",
 }
-EMBEDDING_CHANGE = "Search goals uses a single embedding model. Change it under Models to replace."
+EMBEDDING_CHANGE = (
+    "Search goals can't change its model in a draft. Put the saved model back, or discard your changes. When the "
+    "model's provider is retiring it, replace it in the panel at the top of AI models."
+)
 # A changed use cannot be checked before the gateway's list arrives.
 NO_LIST = "Muxxy needs the gateway's first complete model list. Try again after it arrives."
 # The classifiers' place. A job's is job:<key> and a tier's tier:<name> (kinds.tier_place).
@@ -416,6 +424,8 @@ class Place:
     # Whether a second model is tried after the first, and whether it may have none.
     many: bool = True
     optional: bool = False
+    # Whether its model changes only through a replacement (Job.replace_only).
+    replace_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -468,6 +478,7 @@ def places(router: dict[str, Any], jobs: dict[str, Any]) -> list[Place]:
                     profile,
                     job.many,
                     job.optional,
+                    job.replace_only,
                 )
             )
     found.append(
@@ -585,12 +596,12 @@ def _check_job(
     reasons = []
     models = mine["models"]
     if (
-        job.key == "similar_goals"
+        job.replace_only
         and before
         and before.active
         and not replace_embedding
         and len(models) == 1
-        and models != before.active["jobs"]["similar_goals"]["models"]
+        and models != before.active["jobs"][job.key]["models"]
     ):
         reasons.append(EMBEDDING_CHANGE)
     if not models and not job.optional:
@@ -806,6 +817,7 @@ def state(
                 "profile": place.profile,
                 "many": place.many,
                 "optional": place.optional,
+                "replace_only": place.replace_only,
                 "choices": by_kind[place.kind],
             }
             for place in places(router, _with_added_jobs(jobs))

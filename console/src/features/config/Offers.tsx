@@ -11,9 +11,11 @@ import type { ModelOffer, ModelPrices } from "./api";
 import type { ModelsDraft } from "./modelsDraft";
 import type { Listed } from "./PlaceModels";
 
+// A replacement that saves alone is of the model that finds goals by meaning (config/ai_models.py `replace_only`), and
+// the vectors kept for the goals are made again with the new one.
 const EMBEDDING_WARNING = "The first search after the switch rebuilds the embeddings of every goal it looks through. That search takes longer and costs more.";
-// A draft cannot carry a new embedding model: the service takes one only as a replacement, saved as a version of its
-// own (config/ai_models.py EMBEDDING_CHANGE). With other changes on the page, the row waits for them.
+// The service says which replacement a draft cannot carry (`saves_alone`). With other changes on the page, its row waits
+// for them.
 const SAVES_ALONE = "Save or discard your changes first. This replacement saves by itself.";
 const COSTS = { less: "Costs less", same: "Same price", more: "Costs more" } as const;
 
@@ -44,7 +46,7 @@ function OfferRow({ offer, kinds, listed, replace, readOnly, staged }: {
   staged: boolean;
 }) {
   const [picked, setPicked] = useState("");
-  const waits = staged && kinds.includes("embedding");
+  const waits = staged && offer.saves_alone;
   const priced = (prices: ModelPrices): PricedModel => ({ kinds, ...prices });
   const found = picked ? listed(picked) : undefined;
   const to = offer.to ?? (picked ? modelName(picked) : null);
@@ -98,7 +100,7 @@ function OfferRow({ offer, kinds, listed, replace, readOnly, staged }: {
           {waits && <Text size="sm">{SAVES_ALONE}</Text>}
         </div>
       )}
-      {kinds.includes("embedding") && <Notice tone="warning" className="mh-offer-wide">{EMBEDDING_WARNING}</Notice>}
+      {offer.saves_alone && <Notice tone="warning" className="mh-offer-wide">{EMBEDDING_WARNING}</Notice>}
     </div>
   );
 }

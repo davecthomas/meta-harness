@@ -8,10 +8,11 @@ import type { AiModelsState, ModelKind, ModelOffer, ModelPlace, ModelWarning } f
 type Doc = Record<string, any>;
 
 // The jobs the fake lists, each with the kind of model it takes.
-const JOBS: { key: string; name: string; does: string; kind: ModelKind; many: boolean; optional: boolean }[] = [
+const JOBS: { key: string; name: string; does: string; kind: ModelKind; many: boolean; optional: boolean; replace_only?: boolean }[] = [
   { key: "plan", name: "Plan a goal", does: "Turns a goal into issues.", kind: "completions", many: true, optional: false },
   { key: "pr_review", name: "Review a pull request", does: "Reviews each pull request.", kind: "completions", many: true, optional: false },
-  { key: "similar_goals", name: "Search goals", does: "Finds goals by meaning.", kind: "embedding", many: false, optional: false },
+  { key: "similar_goals", name: "Search goals", does: "Finds goals by meaning.", kind: "embedding", many: false, optional: false, replace_only: true },
+  { key: "talk_find", name: "Match what a person asks for", does: "Matches a request by meaning.", kind: "embedding", many: false, optional: true },
   { key: "talk", name: "Talk with Muxxy", does: "Speaks with a person.", kind: "speech", many: false, optional: true },
 ];
 
@@ -73,7 +74,7 @@ export function placesOf(document: Doc): ModelPlace[] {
     })),
     ...JOBS.map((job): ModelPlace => ({
       at: `job:${job.key}`, name: job.name, does: job.does, kind: job.kind, models: document.jobs?.[job.key]?.models ?? [],
-      profile: document.jobs?.[job.key]?.profile ?? null, many: job.many, optional: job.optional, choices: CHOICES[job.kind],
+      profile: document.jobs?.[job.key]?.profile ?? null, many: job.many, optional: job.optional, replace_only: job.replace_only ?? false, choices: CHOICES[job.kind],
     })),
     {
       at: "classifier", name: "Classifiers", does: "Pick the tier for a task.", kind: "classification", many: true, optional: true,

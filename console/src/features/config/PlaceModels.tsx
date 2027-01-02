@@ -35,7 +35,8 @@ export function PlaceNotes({ place, draft }: { place: ModelPlace; draft: ModelsD
 // One place's models in the order Muxxy tries them, each picked from the place's own choices. A place that takes
 // several lists them with a control to move one up and one to remove it, and a menu that adds one. A place that takes
 // one is a single menu, with Off first when it may have none. The page opens the menu for the person when a warning's
-// button asks for this place (draft.picking).
+// button asks for this place (draft.picking). A place whose model changes only through a replacement shows its model
+// with no control, as every place does for a reader.
 export function PlaceModels({ place, draft, listed }: { place: ModelPlace; draft: ModelsDraft; listed: Listed }) {
   const picking = draft.picking === place.at;
   const box = useRef<HTMLDivElement>(null);
@@ -43,6 +44,7 @@ export function PlaceModels({ place, draft, listed }: { place: ModelPlace; draft
     if (picking) box.current?.scrollIntoView?.({ block: "center" });
   }, [picking]);
   const { models } = place;
+  const fixed = draft.readOnly || place.replace_only;
   const set = (next: string[]) => draft.change(withModels(draft.document, place, next));
   const priced = (value: string, older = false): MenuModel => ({ value, listed: listed(value), older });
   const offered = place.choices.map((choice) => priced(choice.name, choice.older));
@@ -56,7 +58,7 @@ export function PlaceModels({ place, draft, listed }: { place: ModelPlace; draft
   const several = place.many || models.length > 1;
   if (!several) {
     const model = models[0] ?? "";
-    if (draft.readOnly) {
+    if (fixed) {
       return (
         <div ref={box}>
           <Text size="sm" fw={600}>{model ? modelName(model) : none(place)}</Text>
@@ -90,7 +92,7 @@ export function PlaceModels({ place, draft, listed }: { place: ModelPlace; draft
               <Text size="sm" fw={600}>{name}</Text>
               {price(model) && <Text size="xs" c="dimmed">{price(model)}</Text>}
             </div>
-            {!draft.readOnly && (
+            {!fixed && (
               <Group gap={2} wrap="nowrap">
                 <ActionIconButton variant="subtle" color="gray" label="Try it sooner" aria-label={`Move ${name} up in ${place.name}`} disabled={i === 0 || draft.busy} run={() => set(move(models, i, i - 1))}>
                   <IconChevronUp size={16} />
@@ -104,7 +106,7 @@ export function PlaceModels({ place, draft, listed }: { place: ModelPlace; draft
         );
       })}
       {!models.length && <Text size="sm" c="dimmed">{none(place)}</Text>}
-      {!draft.readOnly && more.length > 0 && (
+      {!fixed && more.length > 0 && (
         <InlineField
           kind="menu"
           label={`Add a model to ${place.name}`}

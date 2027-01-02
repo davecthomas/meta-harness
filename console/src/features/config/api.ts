@@ -82,7 +82,9 @@ export interface ModelCatalog {
 // One place that chooses models, as the service lists it (config/ai_models.py `places`): a coding tier, a job or the
 // classifiers. at: what a problem, a warning and an offer point to. models: each <engine>:<model>, in the order tried.
 // profile: the harness profile its models run on, null for a place that runs in no task sandbox. choices: what may go
-// there, the newest version of each model first, with the older ones marked.
+// there, the newest version of each model first, with the older ones marked. replace_only: its model changes only
+// through a replacement, so the page gives it no menu. A service from before the field serves none, which reads as
+// false.
 export interface ModelPlace {
   at: string;
   name: string;
@@ -92,6 +94,7 @@ export interface ModelPlace {
   profile: string | null;
   many: boolean;
   optional: boolean;
+  replace_only?: boolean;
   choices: { name: string; older: boolean }[];
 }
 
@@ -110,7 +113,8 @@ export interface ModelPrices {
 
 // One row of what can be replaced (config/replacements.py `Offer.served`). model and to are the names for people.
 // swap is what Replace everywhere sends. A model going away with no newer version has no `to`, and its replacement is
-// picked from choices.
+// picked from choices. saves_alone: the replacement saves as a version of its own, so a draft cannot carry it. A service
+// from before the field serves none, which reads as false.
 export interface ModelOffer {
   model: string;
   provider: string;
@@ -125,6 +129,7 @@ export interface ModelOffer {
   standing: "retired" | "overdue" | "deprecated" | null;
   sunset_date: string | null;
   choices: string[];
+  saves_alone?: boolean;
 }
 
 // Everything the AI models page shows and checks for one version, saved or draft (config/ai_models.py `state`).

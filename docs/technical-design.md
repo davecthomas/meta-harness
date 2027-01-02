@@ -187,6 +187,10 @@ first versions.
   `POST /v1/config/ai-models/draft` answers the same for a draft and saves nothing. The state holds each place with
   its models and choices, the problems, the warnings with their fixes, and the offers. Only a sysadmin gets a state:
   its warnings count the keys other people hold.
+- No draft changes the model of Search goals, since that model made each goal's kept vector (`Job.replace_only`). A
+  replacement changes it and saves as a version of its own, and making an earlier version active can too. The state
+  marks the place `replace_only`, so the page gives it no menu. It marks the offer for its model `saves_alone`, so that
+  row waits until the page has no unsaved changes.
 - The state names a model as `<engine>:<model>`, and a tier has one profile. A tier's saved form stays harness pairs,
   which the router's library reads. `ai_models.normalized` turns every proposed version into that form before it is
   checked or saved, and `ai_models.split` and `pairs` are the only code that reads or writes a pair

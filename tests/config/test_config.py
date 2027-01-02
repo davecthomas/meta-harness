@@ -1174,7 +1174,7 @@ def test_preview_refuses_a_pick_it_did_not_offer(client: TestClient, old: str, i
 def test_preview_cannot_switch_the_search_model(client: TestClient) -> None:
     body = {"document": client.get(MODELS).json()["document"], "model": SEARCH, "replacement": NEXT_SEARCH}
     refused = client.post(PREVIEW, json=body)
-    assert refused.status_code == 422 and "Models to replace" in refused.text
+    assert refused.status_code == 422 and ai_models.EMBEDDING_CHANGE in refused.text
 
 
 @pytest.mark.parametrize(
@@ -1861,7 +1861,7 @@ def test_only_replacement_and_make_active_can_switch_embeddings(
     refused = client.put(path, json={"document": edited})
     assert refused.status_code == 422
     # The console puts a reason that starts with a job's name on that job.
-    assert "Search goals uses a single embedding model. Change it under Models to replace." in refused.text
+    assert ai_models.EMBEDDING_CHANGE.startswith("Search goals ") and ai_models.EMBEDDING_CHANGE in refused.text
     read = Mock(return_value=model_catalog)
     monkeypatch.setattr(catalog, "current", read)
     update = Mock(return_value=(edited, "Replace the embedding model."))
@@ -1956,7 +1956,7 @@ def test_the_planner_and_page_use_the_same_inherited_embedding_model(
     assert goal_search.embedding_model() == expected
     document["jobs"]["similar_goals"]["models"] = ["voyage:voyage-4"]
     refused = client.put(path, json={"document": document})
-    assert refused.status_code == 422 and "Search goals uses" in refused.text
+    assert refused.status_code == 422 and ai_models.EMBEDDING_CHANGE in refused.text
     restored = client.post(f"{path}/rollback", json={"version": 1})
     assert restored.json()["document"]["jobs"]["similar_goals"]["models"] == [expected]
 

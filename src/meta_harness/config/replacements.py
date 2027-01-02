@@ -161,6 +161,8 @@ class Offer:
             "standing": away.standing if away else None,
             "sunset_date": away.sunset_date if away else None,
             "choices": list(self.choices),
+            # Whether the replacement saves as a version of its own, so a draft cannot carry it.
+            "saves_alone": any(place.replace_only for use in self.uses for place in use.places),
         }
 
 
