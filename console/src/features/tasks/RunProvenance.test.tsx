@@ -50,7 +50,9 @@ test("the task page lists each run and links the task that made this one", () =>
   render(<MantineProvider theme={theme}><MemoryRouter><RunProvenance events={EVENTS} /></MemoryRouter></MantineProvider>);
   expect(screen.getAllByTestId("run-origin")).toHaveLength(3);
   expect(screen.getByRole("link", { name: "t-plan" }).getAttribute("href")).toBe("/tasks/t-plan");
-  expect(screen.getAllByTestId("candidate-name")[1].getAttribute("title")).toBe("harness:pi-review/openai-responses:gpt-6-sol");
+  // Each run names its model alone: the pair the event recorded shows nowhere, a hover included.
+  expect(screen.getAllByTestId("candidate-name").map((name) => name.textContent)).toEqual(["claude-opus-5-5", "gpt-6-sol", "claude-opus-5-5"]);
+  expect(screen.getByTestId("run-provenance").innerHTML).not.toMatch(/pi-(review|careful)|openai-responses/);
 });
 
 test("a task with no recorded run shows nothing here", () => {

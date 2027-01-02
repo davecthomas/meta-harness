@@ -2,6 +2,7 @@
 files take one, and the publish that adds them before it commits."""
 
 import copy
+from dataclasses import replace
 import json
 import subprocess
 from pathlib import Path
@@ -91,9 +92,15 @@ def test_the_goal_outranks_the_repo_which_outranks_the_default():
 
 def test_the_header_names_what_the_run_has_and_none_for_what_it_has_not():
     config = _config(text="Run $run_id for task $task_id of goal $goal_id ($candidate, $repo).")
-    assert provenance_headers.render(CONTEXT, config) == (
-        "Run task-t-1:run-1 for task t-1 of goal none (harness:pi-lean/x:y, o/r)."
-    )
+    # The run's model by its name alone: a file's reader knows no harness profile.
+    assert provenance_headers.render(CONTEXT, config) == "Run task-t-1:run-1 for task t-1 of goal none (y, o/r)."
+    assert provenance_headers.render(replace(CONTEXT, candidate="x:y"), config).endswith("(y, o/r).")
+    assert provenance_headers.render(replace(CONTEXT, candidate=""), config).endswith("(none, o/r).")
+
+
+def test_the_shipped_header_names_the_run_and_its_model_alone():
+    shipped = provenance_headers.settings()
+    assert provenance_headers.render(CONTEXT, shipped) == "Created by Muxxy in run task-t-1:run-1 on y."
 
 
 # --- Where the header goes --------------------------------------------------------------------------------

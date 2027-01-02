@@ -3,7 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { dateTimeWithZone } from "../display";
 import { theme } from "../theme";
-import { callOf, modelName, type CallProvenance } from "../toolCalls";
+import { askedModel, callModel, callOf, type CallProvenance } from "../toolCalls";
 import { ModelCall } from "./ModelCall";
 
 const AT = "2026-12-26T15:04:05Z";
@@ -23,7 +23,10 @@ test("a call shows its exact version alone, when it answered and its request ID 
   expect(drawn(CALL)).toEqual(["claude-haiku-4-5-20251001", WHEN, `Request ID ${ID}`]);
   expect(screen.getByRole("button", { name: "Copy the request ID" })).toBeTruthy();
   expect(drawn(CALL, { label: "Reviewer's model" })[0]).toBe("Reviewer's model");
-  expect(drawn(CALL, { pair: "harness:pi-review/claude:claude-haiku-4-5" })[0]).toBe("claude-haiku-4-5-20251001, profile pi-review");
+  // The pair its run was sent to adds nothing beside the version: a person never reads the profile.
+  expect(drawn(CALL, { pair: "harness:pi-review/claude:claude-haiku-4-5" })).toEqual(["claude-haiku-4-5-20251001", WHEN, `Request ID ${ID}`]);
+  // A call that names no model reads the pair's model alone.
+  expect(drawn({ ...CALL, model_version: "", model: "" }, { pair: "harness:pi-review/claude:claude-haiku-4-5" })[0]).toBe("claude-haiku-4-5");
 });
 
 test.each([
@@ -45,13 +48,16 @@ test("no call draws nothing, its label included", () => {
 test("a model_call event names the version that answered, and one from before versions were kept names what it asked for", () => {
   const event = { engine: "claude", model: "claude-haiku-4-5", served_by: "claude:claude-haiku-4-5", model_version: CALL.model_version, provider: "anthropic", at: AT, request_id: ID, response_id: "msg_1", fell_back: false };
   expect(callOf(event)).toEqual(CALL);
-  expect(modelName(event)).toBe("claude-haiku-4-5-20251001");
+  expect(callModel(event)).toBe("claude-haiku-4-5-20251001");
   expect(callOf({ ...event, served_by: "" })?.model).toBe("claude-haiku-4-5");
   // A call whose connection dropped before the gateway replied has a time and no request ID.
   const dropped = callOf({ latency_ms: 5000, error: "fetch failed", served_by: "", model_version: "", request_id: "", at: AT });
   expect(drawn(dropped)).toEqual([WHEN]);
   const old = { engine: "claude", model: "claude-haiku-4-5" };
   expect(callOf(old)).toBeNull();
-  expect(modelName({ ...event, model_version: "" })).toBe("claude:claude-haiku-4-5");
-  expect(modelName(old)).toBe("claude:claude-haiku-4-5");
+  // Its name alone, without the engine that called it, whether the event holds the engine apart or in the name.
+  expect(callModel({ ...event, model_version: "" })).toBe("claude-haiku-4-5");
+  expect(callModel(old)).toBe("claude-haiku-4-5");
+  expect(askedModel({ model: "claude:claude-haiku-4-5" })).toBe("claude-haiku-4-5");
+  expect(askedModel({ engine: "ollama", model: "qwen3:30b" })).toBe("qwen3:30b");
 });

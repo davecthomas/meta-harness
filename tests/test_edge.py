@@ -100,12 +100,14 @@ def test_a_non_admin_cannot_change_configuration_use_the_kill_switch_or_open_adm
     client, seen = _edge(tmp_path, identity="ann@example.com", operators=OPERATORS, admins=("dave@example.com",))
 
     assert client.get("/v1/me").json()["roles"] == ["operator"]
-    assert client.put("/v1/config/tiers", json={}).status_code == 403
-    assert client.post("/v1/config/tiers/rollback", json={}).status_code == 403
+    assert client.put("/v1/config/task_policy", json={}).status_code == 403
+    assert client.post("/v1/config/task_policy/rollback", json={}).status_code == 403
     assert client.post("/v1/kill-switch", json={"engaged": True}).status_code == 403
     assert client.get("/v1/admin/cloud").status_code == 403
+    # The kinds about harness profiles are closed to a user, a read included.
+    assert client.get("/v1/config/tiers").status_code == 403
     assert seen == []
-    assert client.get("/v1/config/tiers").status_code == 200, "reading stays open to every operator"
+    assert client.get("/v1/config/task_policy").status_code == 200, "reading stays open to every operator"
     assert client.get("/v1/kill-switch").status_code == 200
     assert client.post("/v1/tasks/t-1/cancel", json={}).status_code == 200
 

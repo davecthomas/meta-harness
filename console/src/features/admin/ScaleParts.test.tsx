@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { AccessProvider, accessOf, type Access } from "../../access";
 import type { AutoscaleStanding, Headroom, ServersChange, VmDemand, VmDemandDay, VmNow } from "../../api";
 import { forget } from "../../data";
 import { monthDay, time } from "../../display";
@@ -233,16 +234,22 @@ test("with every day recorded nothing is shaded, and with no slot needed no line
 
 test("the memory line says the most a run used of what is kept, and how many reached their limit", () => {
   const GB = 1024 ** 3;
-  const said = (at_limit: number) => {
+  // Drawn for a sysadmin unless the test says who reads (access.ts).
+  const said = (at_limit: number, access?: Access) => {
     cleanup();
-    draw(<ScaleMemory memory={{ runs: 2400, most_bytes: 2.9 * GB, kept_bytes: 8 * GB, at_limit }} days={28} />);
+    const line = <ScaleMemory memory={{ runs: 2400, most_bytes: 2.9 * GB, kept_bytes: 8 * GB, at_limit }} days={28} />;
+    draw(access ? <AccessProvider value={access}>{line}</AccessProvider> : line);
     return screen.getByTestId("scale-memory").textContent;
   };
   const used = "A run used at most 2.9 GB of the 8 GB kept for it, in 2,400 runs over 28 days.";
-  expect(said(0)).toBe(`${used} None reached its limit. Set the limit in Configuration, Harness profiles.`);
+  expect(said(0)).toBe(`${used} None reached its limit. Change the limit in Configuration, Harness profiles`);
   expect(said(1)).toContain("1 reached its limit.");
   expect(said(3)).toContain("3 reached their limit.");
-  expect(screen.getByRole("link", { name: "Configuration, Harness profiles" }).getAttribute("href")).toBe("/config?kind=profiles");
+  expect(screen.getByRole("link", { name: "Change the limit in Configuration, Harness profiles" }).getAttribute("href")).toBe("/config?kind=profiles");
+  // A Muxxy dev reads Harness profiles, so the link says See. A regular user cannot open it, so they get no link.
+  expect(said(0, accessOf({ areas: { scale: "read", profiles: "read" } }))).toBe(`${used} None reached its limit. See the limit in Configuration, Harness profiles`);
+  expect(said(0, accessOf({ areas: { scale: "read", profiles: "none" } }))).toBe(`${used} None reached its limit. `);
+  expect(screen.queryByRole("link")).toBeNull();
   cleanup();
   draw(<ScaleMemory memory={{ runs: 0, most_bytes: null, kept_bytes: 8 * GB, at_limit: 0 }} days={28} />);
   expect(screen.getByTestId("scale-memory").textContent).toBe("No run's memory is recorded yet.");

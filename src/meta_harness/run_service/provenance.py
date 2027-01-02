@@ -7,13 +7,17 @@ wrote it, which one, and which task in the console to open for the rest.
 
 Text for people to read ends with one line, plain enough for any tracker to show as it is:
 
-    Provenance: meta-harness 0.49.0; kind review; task t-12; model harness:pi-review/claude:claude-opus-5-5
+    Provenance: meta-harness 0.49.0; kind review; task t-12; model claude-opus-5-5
 
 A commit ends with git trailers instead, which `git log --format=%(trailers)` reads:
 
     Meta-Harness-Version: 0.49.0
     Meta-Harness-Task: t-12
     Meta-Harness-Run: run-task-t-12:run-1
+
+The line and the trailers name the model alone (display.model_name): a reader knows no harness profile. A post from
+before that names the pair, harness:pi-review/claude:claude-opus-5-5, and `parse` and `parse_trailers` read both. The
+event record keeps the pair (`payload`).
 
 The line is added after the writing pass, so the pass never rewrites it, and `parse` reads it back.
 
@@ -32,7 +36,7 @@ import re
 from dataclasses import dataclass
 
 import meta_harness
-from meta_harness import console_links
+from meta_harness import console_links, display
 
 PULL_REQUEST = "pull_request"
 REVIEW = "review"
@@ -88,7 +92,8 @@ class Provenance:
             raise ValueError(f"provenance kind must be one of {', '.join(KINDS)}, not {self.kind!r}")
 
     def fields(self) -> dict[str, str]:
-        """The version, then each known field, in order, as text with no line breaks or semicolons."""
+        """The version, then each known field, in order, as text with no line breaks or semicolons. The model is as
+        the record holds it, with its harness profile: what people read comes from `written`."""
         values = {"version": self.version or meta_harness.__version__}
         for name in FIELDS:
             value = getattr(self, name)
@@ -101,9 +106,17 @@ def _clean(value: str) -> str:
     return " ".join(value.replace(";", ",").split())
 
 
+def written(p: Provenance) -> dict[str, str]:
+    """The fields as a post or a commit gives them to people: the model by its name alone."""
+    values = p.fields()
+    if "model" in values:
+        values["model"] = display.model_name(values["model"])
+    return values
+
+
 def line(p: Provenance) -> str:
     """The provenance line for text people read."""
-    values = p.fields()
+    values = written(p)
     parts = [f"meta-harness {values.pop('version')}", f"kind {p.kind}"]
     parts += [f"{name} {value}" for name, value in values.items()]
     return f"{PREFIX} {'; '.join(parts)}"
@@ -188,7 +201,7 @@ def _lines_of(text: str, start: int, end: int) -> range:
 
 def trailers(p: Provenance) -> list[str]:
     """The provenance as git trailer lines, for a commit message."""
-    values = p.fields()
+    values = written(p)
     found = [f"{VERSION_TRAILER}: {values.pop('version')}"]
     found += [f"{FIELDS[name]}: {value}" for name, value in values.items()]
     return found + [f"{CO_AUTHOR_TRAILER}: {author}" for author in p.co_authors]
@@ -203,7 +216,8 @@ def commit_message(message: str, p: Provenance, *more: str) -> str:
 
 
 def parse(text: str) -> list[dict[str, str]]:
-    """Each provenance line in the text, in order, as its fields: version, kind and the rest it names."""
+    """Each provenance line in the text, in order, as its fields: version, kind and the rest it names. The model is as
+    the line has it: its name alone, or the pair in a line from before lines named the model alone."""
     found = []
     for match in LINE.finditer(text or ""):
         values = {"version": match.group(1).rstrip(";")}
@@ -233,11 +247,13 @@ def opening(description: str) -> dict[str, str]:
 
 
 def parse_trailers(message: str) -> dict[str, str]:
-    """A commit message's provenance trailers as fields: version and the rest it names. Empty when it has none."""
+    """A commit message's provenance trailers as fields: version and the rest it names. Empty when it has none. The
+    model is as the trailer has it, as `parse` gives a line's."""
     names = {trailer: name for name, trailer in FIELDS.items()} | {VERSION_TRAILER: "version"}
     return {names[key]: value for key, value in TRAILER.findall(message or "") if key in names}
 
 
 def payload(p: Provenance) -> dict[str, str]:
-    """The provenance as an event payload's field, for the console: the kind with the fields written."""
+    """The provenance as an event payload's field, for the console: the kind with the fields written. The model
+    stays the pair, as the event record keeps it, and the console names it alone."""
     return {"kind": p.kind, **p.fields()}
