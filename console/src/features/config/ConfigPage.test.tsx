@@ -170,6 +170,9 @@ test("a refused save of AI models shows its reasons in the review and above the 
   expect(top.getByText("tier standard has no candidates")).toBeTruthy();
   expect(within(screen.getByTestId("place-tier:standard")).queryByText("tier standard has no candidates")).toBeNull();
   expect(screen.getByText("1 change not saved yet")).toBeTruthy();
+  // The draft's JSON is where a problem of no field is fixed.
+  fireEvent.click(top.getByRole("button", { name: "Edit JSON" }));
+  expect(await screen.findByRole("dialog", { name: "AI models: draft for version 2" })).toBeTruthy();
 });
 
 test("correcting a refused draft keeps the note and clears the old refusal before retrying", async () => {

@@ -16,15 +16,15 @@ import { Notice } from "./Notice";
 // who did it, when and why, and the way back.
 
 // One reading shared by the header button and the banner (data.ts).
-// Reads the switch again now: after a change made on the Kill switch page.
+// Reads the switch again now: after a change made on the Kill switch page, or for the banner's Try again.
 export function read() {
   void readNow(api.killSwitch());
 }
 // Forgets the reading: between tests, which each start with their own switch.
 export const forget = forgetData;
 function useKillSwitch() {
-  const { data: state, error, more, readAt } = useData(api.killSwitch());
-  return { state, error, more, readAt };
+  const { data: state, error, more, readAt, refreshing } = useData(api.killSwitch());
+  return { state, error, more, readAt, refreshing };
 }
 
 type Change = "stop" | "lift" | "end-drain";
@@ -129,11 +129,11 @@ export function KillSwitchButton() {
 // The banner over every page while the switch is on or a deploy drains. Nothing while it is off.
 export function KillSwitchBanner() {
   const changes = useAccess().changes("kill_switch");
-  const { state, error, more, readAt } = useKillSwitch();
+  const { state, error, more, readAt, refreshing } = useKillSwitch();
   const [change, setChange] = useState<Change | null>(null);
   if (error && !state) {
     return (
-      <Notice tone="warning" mb="md" title="Could not read the kill switch">
+      <Notice tone="warning" mb="md" title="Could not read the kill switch" action={<Button size="xs" variant="default" loading={refreshing} onClick={read}>Try again</Button>}>
         {openText(error)}. {READS_AGAIN}
         {more && <Details>{more}</Details>}
       </Notice>
@@ -149,29 +149,26 @@ export function KillSwitchBanner() {
         icon={state.engaged ? <IconAlertTriangle /> : <IconHourglass />}
         title={state.engaged ? "Kill switch is on: nothing runs" : "A deploy is in progress: no new task starts, and running ones finish"}
         data-testid="kill-switch-banner"
-      >
-        <Group justify="space-between" wrap="wrap" gap="sm">
-          <Stack gap={2}>
-            <Text size="sm">{by}{state.reason ? <>: <Said raw={state.reason} inline /></> : null}</Text>
-            {error && (
-              <div data-testid="kill-switch-stale">
-                <Text size="xs">
-                  Muxxy could not read this again{readAt ? ` (last read ${dateTimeWithZone(new Date(readAt).toISOString())})` : ""}, so it may have changed: {openText(error)}. {READS_AGAIN}
-                </Text>
-                {more && <Details>{more}</Details>}
-              </div>
-            )}
-          </Stack>
-          {changes ? (
+        action={
+          changes ? (
             <Button size="xs" color="teal" onClick={() => setChange(state.engaged ? "lift" : "end-drain")}>
               {state.engaged ? "Lift the kill switch" : "Let tasks start again"}
             </Button>
-          ) : (
-            <Text size="sm">
-              {state.engaged ? "An admin can lift it." : "It ends when the deploy finishes."}
-            </Text>
+          ) : state.engaged ? { none: "elsewhere" } : { none: "ends" }
+        }
+      >
+        <Stack gap={2}>
+          <Text size="sm">{by}{state.reason ? <>: <Said raw={state.reason} inline /></> : null}</Text>
+          {error && (
+            <div data-testid="kill-switch-stale">
+              <Text size="xs">
+                Muxxy could not read this again{readAt ? ` (last read ${dateTimeWithZone(new Date(readAt).toISOString())})` : ""}, so it may have changed: {openText(error)}. {READS_AGAIN}
+              </Text>
+              {more && <Details>{more}</Details>}
+            </div>
           )}
-        </Group>
+          {!changes && <Text size="sm">{state.engaged ? "An admin can lift it." : "It ends when the deploy finishes."}</Text>}
+        </Stack>
       </Notice>
       <Confirm change={change} onClose={() => setChange(null)} />
     </>

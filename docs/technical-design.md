@@ -6870,6 +6870,12 @@ same search ("find goals about exports"), since the route's spoken entry takes `
   the guides. A bucket's popup and a table give the figures as text. Every other chart takes its axis steps, bucket
   labels and series colors from the same file. A chart of a count per bucket takes its sum of the series shown
   (`summed`), its guides' names (`perBucket`) and its count and day text (`countText`, `longDay`) from it too.
+- **Notices on a page:** `Notice` (`components/Notice.tsx`) draws every message box. Every call gives an `action`, which
+  says what the reader can do. It is one of three: the buttons and links that answer the message, which the box draws under
+  its words with the likeliest first; an X, for a message that only informs; or the reason there is nothing to press
+  (`beside`, `ends` or `elsewhere`). A call without one does not compile. `Notice.test.tsx` lists the notices with
+  nothing to press and fails a new one. A message closed with the X stays closed for the person when a service keeps it
+  ([Milestones and notices](#milestones-and-notices)), and otherwise in that browser (`components/useClosedNotice.ts`).
 - **Text:** a page draws server text about the state of work through `Said` (`components/Said.tsx`), at the reader's
   voice, with the text as written in one `Details` fold. The task read and its standing carry that text as `said`.
   `saidRules.test.ts` lists today's raw fields, unlinked names, time promises and error messages by file and code.

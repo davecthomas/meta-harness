@@ -67,7 +67,7 @@ export function ownChoices(deployment: boolean | null | undefined): { value: Own
 export function Reasons({ reasons }: { reasons: string[] }) {
   if (!reasons.length) return null;
   return (
-    <Notice tone="error" p="xs">
+    <Notice tone="error" p="xs" action={{ none: "beside" }}>
       <Stack gap={2}>{reasons.map((r) => <Text key={r} size="xs">{r}</Text>)}</Stack>
     </Notice>
   );

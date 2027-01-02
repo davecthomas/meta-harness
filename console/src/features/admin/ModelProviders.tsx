@@ -5,6 +5,7 @@ import { ErrorAlert } from "../../components/ui";
 import { useData } from "../../data";
 import { providerName } from "../config/catalog";
 import { ModelHelp } from "../config/ModelHelp";
+import { secretManager } from "./secretManager";
 
 export function ModelProviders({ project }: { project?: string | null }) {
   const { data, error } = useData(api.configCatalog());
@@ -32,7 +33,7 @@ export function ModelProviders({ project }: { project?: string | null }) {
               <Text size="sm">{configured ? "Key set" : "Not configured"}</Text>
               {project && setting ? (
                 <Anchor size="sm" target="_blank" rel="noopener noreferrer" style={{ overflowWrap: "anywhere" }}
-                  href={`https://console.cloud.google.com/security/secret-manager/secret/${encodeURIComponent(setting)}/versions?project=${encodeURIComponent(project)}`}>
+                  href={secretManager(project, setting)}>
                   {setting}
                 </Anchor>
               ) : <Code style={{ overflowWrap: "anywhere" }}>{setting}</Code>}

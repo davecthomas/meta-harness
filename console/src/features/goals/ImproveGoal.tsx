@@ -105,10 +105,11 @@ export function ImproveGoal({ statement, improve }: { statement: string; improve
           tone="ask"
           title={improving.failed ? "The description was not improved" : "Undo did not put the earlier description back"}
           data-testid="improve-failed"
-          withCloseButton
-          onClose={() => {
-            improving.clear();
-            undoing.clear();
+          action={{
+            close: () => {
+              improving.clear();
+              undoing.clear();
+            },
           }}
         >
           <Failed failure={failed} />

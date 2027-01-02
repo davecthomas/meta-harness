@@ -49,11 +49,13 @@ export function DocumentReview({ goal }: { goal: Goal }) {
   const story = data?.story ?? null;
   if (!review && !needs.length) return null;
   const needButtons = needs.map((need) => (
-    <Notice key={need.key ?? need.action} tone={DECIDE.has(need.action ?? "") ? "ask" : "ended"} data-need-key={need.key}>
-      <Stack gap="xs" align="flex-start">
-        <Text size="sm">{need.what}</Text>
-        <NeedButton need={need} planning={false} goalId={goal.id} label={goal.label ?? null} onDone={() => undefined} />
-      </Stack>
+    <Notice
+      key={need.key ?? need.action}
+      tone={DECIDE.has(need.action ?? "") ? "ask" : "ended"}
+      data-need-key={need.key}
+      action={<NeedButton need={need} planning={false} goalId={goal.id} label={goal.label ?? null} onDone={() => undefined} />}
+    >
+      <Text size="sm">{need.what}</Text>
     </Notice>
   ));
   const around = (

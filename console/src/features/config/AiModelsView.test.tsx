@@ -307,7 +307,7 @@ test("with changes not saved yet, an embedding model's replacement the service d
   expect(fake.replaced).toEqual([]);
 });
 
-test("a warning shows at the top and at its place, and its button stages the version the service made with the fix", async () => {
+test.each(["at the top", "at its place"])("a warning shows at the top and at its place, and its button %s stages the version the service made with the fix", async (where) => {
   const fixed = { ...SAVED, jobs: { ...SAVED.jobs, pr_review: { ...SAVED.jobs.pr_review, models: [...SAVED.jobs.pr_review.models, "google-gemini:gemini-4-hydrogen"] } } };
   const says = "1 person has only a Google key. Their pull requests would get no reviews.";
   const fake = page(fakeModels({
@@ -317,7 +317,8 @@ test("a warning shows at the top and at its place, and its button stages the ver
   const top = within(await screen.findByTestId("model-warning"));
   expect(top.getByText(says)).toBeTruthy();
   expect((await place("job:pr_review")).getByText(says)).toBeTruthy();
-  fireEvent.click(top.getByRole("button", { name: "Add gemini-4-hydrogen to Review a pull request" }));
+  const pressed = where === "at the top" ? top : await place("job:pr_review");
+  fireEvent.click(pressed.getByRole("button", { name: "Add gemini-4-hydrogen to Review a pull request" }));
 
   // The fix is a draft like any other: staged, checked, and not saved. The warning leaves with its cause.
   expect(await screen.findByText("1 change not saved yet")).toBeTruthy();

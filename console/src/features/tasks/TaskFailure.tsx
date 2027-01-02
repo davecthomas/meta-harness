@@ -32,7 +32,14 @@ export function TaskFailure({ task, status, events }: { task: Task; status: stri
   const diagnosis = task.standing?.diagnosis ?? null;
   const heading = status === "review_unresolved" && diagnosis?.summary ? diagnosis.summary : title;
   return (
-    <Notice tone={status === "failed" ? "error" : "ask"} title={heading} icon={<IconAlertTriangle size={18} />} role="alert">
+    <Notice
+      tone={status === "failed" ? "error" : "ask"}
+      title={heading}
+      icon={<IconAlertTriangle size={18} />}
+      role="alert"
+      // For a reader without the logs, the ways out are the Task Manager panel's.
+      action={readsLogs ? <Anchor component={Link} to={`/sysadmin/logs?q=${encodeURIComponent(task.id)}&minutes=1440`} size="sm">Warnings and errors logged for this task</Anchor> : { none: "beside" }}
+    >
       <Stack gap="xs">
         {runs.length > 0 && (
           <List size="sm" spacing={2}>
@@ -46,13 +53,7 @@ export function TaskFailure({ task, status, events }: { task: Task; status: stri
             ))}
           </List>
         )}
-        {readsLogs ? (
-          <Anchor component={Link} to={`/sysadmin/logs?q=${encodeURIComponent(task.id)}&minutes=1440`} size="sm">
-            Warnings and errors logged for this task
-          </Anchor>
-        ) : (
-          <Text size="sm" c="dimmed">An admin can read the warnings and errors logged for this task, on the Logs page.</Text>
-        )}
+        {!readsLogs && <Text size="sm" c="dimmed">An admin can read the warnings and errors logged for this task, on the Logs page.</Text>}
       </Stack>
     </Notice>
   );

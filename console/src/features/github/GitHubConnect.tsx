@@ -97,7 +97,7 @@ export function GitHubSection() {
       <Text size="sm" c="dimmed" mb="md">A goal you create works in any repo you can push to.</Text>
       <ErrorAlert error={error} />
       {!found && !error && <Loader size="sm" />}
-      {found && !found.enabled && <Notice tone="quiet">{found.why_off}</Notice>}
+      {found && !found.enabled && <Notice tone="quiet" action={{ none: "elsewhere" }}>{found.why_off}</Notice>}
       {found?.enabled && found.state === "none" && <ConnectButton />}
       {found?.enabled && found.state === "broken" && (
         <Stack gap="xs">

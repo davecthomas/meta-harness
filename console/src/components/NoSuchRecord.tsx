@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Anchor, Group, Text } from "@mantine/core";
+import { Anchor, Text } from "@mantine/core";
 import { PageHeader, usePageTitle } from "./ui";
 import { Notice } from "./Notice";
 
@@ -16,15 +16,21 @@ export function NoSuchRecord({ kind, id }: { kind: "page" | "goal" | "task"; id:
   return (
     <>
       <PageHeader title={`No such ${kind}`} />
-      <Notice tone="warning" maw={640} data-testid="no-such-page">
-        <Text size="sm" mb="xs">
+      <Notice
+        tone="warning"
+        maw={640}
+        data-testid="no-such-page"
+        action={
+          <>
+            <Anchor component={Link} to="/" size="sm">Overview</Anchor>
+            <Anchor component={Link} to="/goals" size="sm">Goals</Anchor>
+            <Anchor component={Link} to="/tasks" size="sm">Tasks</Anchor>
+          </>
+        }
+      >
+        <Text size="sm">
           {kind === "page" ? <>Nothing is at {at}.</> : <>No {kind} has the id {at}.</>} The link may be old, or the address mistyped.
         </Text>
-        <Group gap="md">
-          <Anchor component={Link} to="/" size="sm">Overview</Anchor>
-          <Anchor component={Link} to="/goals" size="sm">Goals</Anchor>
-          <Anchor component={Link} to="/tasks" size="sm">Tasks</Anchor>
-        </Group>
       </Notice>
     </>
   );

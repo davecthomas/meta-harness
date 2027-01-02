@@ -100,7 +100,8 @@ function OfferRow({ offer, kinds, listed, replace, readOnly, staged }: {
           {waits && <Text size="sm">{SAVES_ALONE}</Text>}
         </div>
       )}
-      {offer.saves_alone && <Notice tone="warning" className="mh-offer-wide">{EMBEDDING_WARNING}</Notice>}
+      {/* Replace everywhere is beside it, for whoever can change the models. */}
+      {offer.saves_alone && <Notice tone="warning" className="mh-offer-wide" action={readOnly ? { none: "elsewhere" } : { none: "beside" }}>{EMBEDDING_WARNING}</Notice>}
     </div>
   );
 }

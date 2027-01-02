@@ -59,7 +59,7 @@ export function DeleteCanceled({ ids, titles, onChanged }: { ids: string[]; titl
       <ActionButton size="xs" variant="default" color="red" leftSection={<IconTrash size={14} />} disabled={!ids.length} doing="Deleting…" run={remove}>
         Delete {ids.length} {ids.length === 1 ? "goal" : "goals"}
       </ActionButton>
-      {kept && <Notice tone="error" mt="xs">{kept}</Notice>}
+      {kept && <Notice tone="error" mt="xs" action={{ none: "beside" }}>{kept}</Notice>}
       {/* The notice's Undo closes as it is pressed: while that Undo runs, and after it failed, this one stands in for it. */}
       {deleted.length > 0 && (restoring.busy || restoring.failed) && (
         <span data-testid="undo-delete">

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { IssueLink, PrLink, StatusBadge } from "../../components/ui";
-import { Anchor, Badge, Card, Code, Group, MultiSelect, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
+import { Anchor, Badge, Button, Card, Code, Group, MultiSelect, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
 import { IconArrowRight } from "@tabler/icons-react";
 import type { PlanDecision, PlanDraft, PlanItem } from "../../api";
 import type { IssueProgress } from "./api";
@@ -190,8 +190,9 @@ export function IssueDecisions(props: {
   items: PlanItem[];
   drafts: PlanDraft[];
   onChange?: (items: PlanItem[]) => void;
-  // Removes new tasks from the plan, with the decisions' links to them. Absent, no removal is offered.
-  onRemoveDrafts?: (ids: string[], decided?: { ref: string; decision: PlanDecision }) => void;
+  // Removes new tasks from the plan, with the decisions' links to them, and returns what puts them back. Absent, no
+  // removal is offered.
+  onRemoveDrafts?: (ids: string[], decided?: { ref: string; decision: PlanDecision }) => () => void;
   // Where each issue stands now, for an approved plan (api.goalIssuesChecked). An issue that has started or ended shows
   // that state, its task and its pull request in place of the decision to run it, which is no longer to come, and the
   // planner's reason, true when it was written, moves under Details.
@@ -199,8 +200,8 @@ export function IssueDecisions(props: {
 }) {
   const { issues, items, drafts, onChange, onRemoveDrafts, progress } = props;
   const nowOf = new Map((progress ?? []).map((p) => [p.ref, p]));
-  // The tasks removed with an issue just switched away from Split, named so the person sees the count.
-  const [offer, setOffer] = useState<{ ref: string; count: number } | null>(null);
+  // The tasks removed with an issue just switched away from Split: how many, and what undoes the switch.
+  const [offer, setOffer] = useState<{ ref: string; count: number; undo: () => void } | null>(null);
   if (!issues.length) return null;
   const byRef = new Map(items.map((i) => [i.ref, i]));
   const set = (ref: string, change: Partial<PlanItem>) => onChange?.(items.map((i) => (i.ref === ref ? { ...i, ...change } : i)));
@@ -239,8 +240,8 @@ export function IssueDecisions(props: {
                       );
                       const away = item.decision === "split" && decision !== "split";
                       if (away && onRemoveDrafts && free.length) {
-                        onRemoveDrafts(free, { ref: issue.ref, decision: decision as PlanDecision });
-                        setOffer({ ref: issue.ref, count: free.length });
+                        const undo = onRemoveDrafts(free, { ref: issue.ref, decision: decision as PlanDecision });
+                        setOffer({ ref: issue.ref, count: free.length, undo });
                       } else {
                         set(issue.ref, { decision: decision as PlanDecision });
                         setOffer(null);
@@ -253,10 +254,25 @@ export function IssueDecisions(props: {
                   </Badge>
                 )}
               </Group>
-              {offer?.ref === issue.ref && (
-                <Notice tone="warning" data-testid={`plan-replaced-${issue.ref}`}>
+              {offer?.ref === issue.ref && item.decision !== "split" && (
+                <Notice
+                  tone="warning"
+                  data-testid={`plan-replaced-${issue.ref}`}
+                  action={
+                    <Button
+                      size="compact-xs"
+                      variant="default"
+                      onClick={() => {
+                        offer.undo();
+                        setOffer(null);
+                      }}
+                    >
+                      Undo
+                    </Button>
+                  }
+                >
                   <Text size="sm">
-                    {offer.count === 1 ? "Switching removes the 1 new task that replaced this issue." : `Switching removes the ${offer.count} new tasks that replaced this issue.`} Discard brings {offer.count === 1 ? "it" : "them"} back.
+                    {offer.count === 1 ? "Switching removes the 1 new task that replaced this issue." : `Switching removes the ${offer.count} new tasks that replaced this issue.`}
                   </Text>
                 </Notice>
               )}

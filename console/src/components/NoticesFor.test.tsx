@@ -76,7 +76,7 @@ test("a notice is one calm line: what it means, since when, and its own status p
   const notice = await screen.findByTestId("condition");
   expect(notice.getAttribute("style") ?? "").toMatch(/-blue-/);
   expect(notice.getAttribute("role")).toBe("status");
-  expect(notice.textContent).toMatch(/Muxxy picks up when it recovers\. Since .+\. GitHub Actions status$/);
+  expect(notice.textContent).toMatch(/Muxxy picks up when it recovers\. Since .+\.GitHub Actions status$/);
   expect(screen.getByRole("link", { name: "GitHub Actions status" }).getAttribute("href")).toBe("https://www.githubstatus.com");
   expect(screen.queryByRole("button")).toBeNull();
 });

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { Alert, Group, type AlertProps } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
 import type { Run } from "../action";
@@ -33,18 +33,38 @@ const TONES = {
 
 export type Tone = keyof typeof TONES;
 
-// Where the box sits and what names it. How it looks is the tone's.
-type Placed = Omit<AlertProps, "color" | "variant" | "children" | "classNames" | "styles" | "style"> & { role?: string; [data: `data-${string}`]: unknown };
+// What the reader can do about a notice. Every call says it, and there is no default: a notice without it does not
+// compile. Nor does one whose control shows only sometimes, until it says what the reader does the rest of the time.
+export type NoticeAction =
+  // The notice's controls, the likeliest answer first: a button, a link, or rows that each have their own. The notice
+  // draws them under its words, so every box has them in the same place.
+  | ReactElement
+  // An X, for a notice that only informs: what it sends, or what the page does to put the notice away
+  // (useClosedNotice.ts keeps one closed in the browser). One that is still true and needs something has no X.
+  | { close: (run: Run) => Promise<unknown> | unknown }
+  // Nothing to press in the box, and why. Notice.test.tsx lists each one, and the list never grows.
+  //   beside     the control that answers it is next to the box: the dialog's buttons, or the one whose press failed
+  //   ends       it ends by itself: progress, a wait, an outage
+  //   elsewhere  what changes it is not on the page: another person, another app, the deployment's settings
+  | { none: "beside" | "ends" | "elsewhere" };
 
-// close: what its X sends, for a notice the reader puts away. The X keeps its size beside words of any length, is busy
-// until the page shows the result, and says beside it why a close failed. A notice with none stays while it is true.
-export function Notice({ tone, close, children, ...placed }: Placed & { tone: Tone; close?: (run: Run) => Promise<unknown> | unknown; children?: ReactNode }) {
+// Where the box sits and what names it. How it looks is the tone's, and its X the action's.
+type Placed = Omit<AlertProps, "color" | "variant" | "children" | "classNames" | "styles" | "style" | "withCloseButton" | "onClose" | "closeButtonLabel"> & { role?: string; [data: `data-${string}`]: unknown };
+
+// The X keeps its size beside words of any length, is busy until the page shows the result, and says beside it why a
+// close failed.
+export function Notice({ tone, action, children, ...placed }: Placed & { tone: Tone; action: NoticeAction; children?: ReactNode }) {
   return (
     <Alert color={TONES[tone]} {...placed}>
-      {close ? (
+      {isValidElement(action) ? (
+        <>
+          {children}
+          <Group gap="sm" mt={children ? "xs" : 0}>{action}</Group>
+        </>
+      ) : "close" in action ? (
         <Group gap="sm" wrap="nowrap" align="flex-start">
           <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
-          <ActionIconButton variant="subtle" color="gray" size="sm" label="Close" aria-label="Close" run={close}>
+          <ActionIconButton variant="subtle" color="gray" size="sm" label="Close" aria-label="Close" run={action.close}>
             <IconX size={16} />
           </ActionIconButton>
         </Group>

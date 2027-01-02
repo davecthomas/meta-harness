@@ -5,10 +5,12 @@ import type { ErrorCode } from "../client";
 import { Details } from "./Said";
 import { SettingLink } from "./SettingLink";
 
+// Where a sysadmin chooses a project's pick-up status (planner/ready.py), for every part that says it has none.
+export const ISSUE_TRACKERS = { label: "Open Issue trackers", to: "/config?kind=trackers" };
+
 // Where a person fixes what a refusal names, by its error code: a button beside the failure.
 const FIXED_AT: Partial<Record<ErrorCode, { label: string; to: string }>> = {
-  // A project with no pick-up status (planner/ready.py): a sysadmin chooses one in Issue trackers.
-  NoPickupStatus: { label: "Open Issue trackers", to: "/config?kind=trackers" },
+  NoPickupStatus: ISSUE_TRACKERS,
 };
 
 // Beside a control whose press failed: why, and what to do next.

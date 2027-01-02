@@ -389,7 +389,13 @@ test("under each menu Settings names the models tried next, and the order follow
   expect(section.textContent).not.toContain("The sysadmin chose");
 });
 
-test("a pick the sysadmin lists only for easier tasks is saved with a warning, and Muxxy's choice ends it", async () => {
+test.each<[string, () => Promise<void>]>([
+  ["the menu's first row", async () => {
+    fireEvent.click(await menu("Complex tasks: sonnet"));
+    fireEvent.click(await option("Complex tasks", /^Muxxy's choice/));
+  }],
+  ["the warning's own button", async () => void fireEvent.click(screen.getByRole("button", { name: "Use Muxxy's choice" }))],
+])("a pick the sysadmin lists only for easier tasks is saved with a warning, and %s ends it", async (_, back) => {
   const put = codingModels({ easy: ["openai-responses:luna"], standard: ["claude:sonnet"] });
 
   fireEvent.click(await menu("Complex tasks: Muxxy's choice"));
@@ -402,9 +408,12 @@ test("a pick the sysadmin lists only for easier tasks is saved with a warning, a
   expect(put.at(-1).overrides.models.complex).toEqual(["claude:sonnet"]);
   expect(section.textContent?.match(/The sysadmin chose/g)).toHaveLength(1);
 
-  fireEvent.click(await menu("Complex tasks: sonnet"));
-  fireEvent.click(await option("Complex tasks", /^Muxxy's choice/));
+  await back();
   await waitFor(() => expect(section.textContent).not.toContain("The sysadmin chose"));
+  // The pick is gone from what is saved, and the picks for other tasks stay.
+  await waitFor(() => expect(put.at(-1).overrides.models).toEqual({ easy: ["openai-responses:luna"], standard: ["claude:sonnet"] }));
+  expect(await menu("Complex tasks: Muxxy's choice")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Use Muxxy's choice" })).toBeNull();
 });
 
 test("the order and the warning follow a pick while it is still being saved", async () => {

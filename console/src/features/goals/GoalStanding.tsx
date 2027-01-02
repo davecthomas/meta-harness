@@ -1,5 +1,5 @@
 import { Said } from "../../components/Said";
-import { Group, Stack, Text } from "@mantine/core";
+import { Group, Text } from "@mantine/core";
 import { IconFlag, IconHandStop, IconHourglass, IconProgress } from "@tabler/icons-react";
 import type { Goal, GoalStanding as Standing } from "../../api";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
@@ -35,7 +35,7 @@ function StandingText({ standing }: { standing: Standing }) {
 
 export function GoalStanding({ standing, needs = [], goalId = "", label = null }: { standing: Standing | null | undefined; needs?: Need[]; goalId?: string; label?: string | null }) {
   const system = heldBy({ standing });
-  if (system) return <Notice tone="quiet" mb="md" data-testid="goal-waits-outside"><WaitsOnOutside system={system} /></Notice>;
+  if (system) return <Notice tone="quiet" mb="md" data-testid="goal-waits-outside" action={{ none: "ends" }}><WaitsOnOutside system={system} /></Notice>;
   // The buttons this line draws: the needs no other part of the page draws (needOwners.ts).
   const mine = needs.filter((need) => ownerOf(need, standing) === "standing");
   // A goal that speaks for a stage of its document or its plan, or stopped after one, says where it stands at every
@@ -48,46 +48,50 @@ export function GoalStanding({ standing, needs = [], goalId = "", label = null }
   ) : (
     <StandingText standing={standing} />
   );
-  const body = (
-    <Stack gap="xs" align="flex-start">
-      <div>{said}</div>
-      {mine.length > 0 && (
-        <Group gap="xs" wrap="wrap" data-testid="goal-standing-buttons">
-          {mine.map((need) => <NeedButton key={need.key ?? need.action} need={need} planning={false} goalId={goalId} label={label} onDone={() => undefined} />)}
-        </Group>
-      )}
-    </Stack>
-  );
+  const buttons = mine.length > 0 ? (
+    <Group gap="xs" wrap="wrap" data-testid="goal-standing-buttons">
+      {mine.map((need) => <NeedButton key={need.key ?? need.action} need={need} planning={false} goalId={goalId} label={label} onDone={() => undefined} />)}
+    </Group>
+  ) : null;
   if (standing?.state === "sysadmin_stopped") {
     // The header's Resume is the owner's way on: the line names no need of its own.
     return (
-      <Notice tone="ask" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
-        {body}
+      <Notice tone="ask" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state} action={buttons ?? { none: "beside" }}>
+        {said}
       </Notice>
     );
   }
   if (standing?.state === "needs_you") {
     // Every need is one another part of the page says in full: that part is the one to read.
     if (!atStage && !mine.length && needs.length > 0 && needs.every((need) => SAID_ELSEWHERE.includes(need.action ?? ""))) return null;
+    // With no button here, the parts of the page that draw the needs have them.
     return (
-      <Notice tone="ask" title="This goal needs you" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
-        {body}
+      <Notice tone="ask" title="This goal needs you" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state} action={buttons ?? { none: "beside" }}>
+        {said}
       </Notice>
     );
   }
   if (standing?.state === "waits_sysadmin") {
     // Nothing here is the reader's to do, so the line offers no button.
     return (
-      <Notice tone="quiet" icon={<IconHourglass size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
-        {body}
+      <Notice tone="quiet" icon={<IconHourglass size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state} action={{ none: "elsewhere" }}>
+        {said}
       </Notice>
     );
   }
   if (!atStage && !mine.length && standing?.state !== "watching") return null;
   const stopped = standing?.state === "stopped" || !standing;
+  // A stopped goal whose later stops no need offers has them in the header. Anything else is Muxxy at work, or a watch.
   return (
-    <Notice tone={stopped ? "ended" : "info"} icon={stopped ? <IconFlag size={18} /> : <IconProgress size={18} />} mb="md" data-testid="goal-standing" data-state={standing?.state ?? "stopped"}>
-      {body}
+    <Notice
+      tone={stopped ? "ended" : "info"}
+      icon={stopped ? <IconFlag size={18} /> : <IconProgress size={18} />}
+      mb="md"
+      data-testid="goal-standing"
+      data-state={standing?.state ?? "stopped"}
+      action={buttons ?? (stopped ? { none: "beside" } : { none: "ends" })}
+    >
+      {said}
     </Notice>
   );
 }

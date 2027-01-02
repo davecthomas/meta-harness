@@ -461,12 +461,14 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
   // with the button that runs it again.
   const again = changes ? decision?.review_again ?? null : null;
   const reviewAgain = again ? (
-    <Notice tone="warning" p="sm" data-testid="plan-review-failed">
-      <Group justify="space-between" wrap="wrap" gap="sm">
-        {/* Left out when the decision's own sentence already says it. */}
-        {decision && covered(again.says, [decision.says]) ? <span /> : <Text size="sm"><TicketText>{again.says}</TicketText></Text>}
-        <CommandButton command={PLAN.review} given={{ goal: goalId }} label={again.label} size="xs" variant="default" action={action} doing="Asking for the review…" />
-      </Group>
+    <Notice
+      tone="warning"
+      p="sm"
+      data-testid="plan-review-failed"
+      action={<CommandButton command={PLAN.review} given={{ goal: goalId }} label={again.label} size="xs" variant="default" action={action} doing="Asking for the review…" />}
+    >
+      {/* Left out when the decision's own sentence already says it. */}
+      {decision && covered(again.says, [decision.says]) ? null : <Text size="sm"><TicketText>{again.says}</TicketText></Text>}
     </Notice>
   ) : null;
   const findingsHere = aboutFindings ? (

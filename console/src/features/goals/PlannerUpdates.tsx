@@ -98,19 +98,25 @@ export function FixFacts({ need }: { need: Pick<Need, "fixes" | "changes"> }) {
 function NeedsYou({ needs, planning, goalId, label, onDone }: { needs: Need[]; planning: boolean; goalId: string; label: string | null; onDone: () => void }) {
   if (!needs.length) return null;
   return (
-    <Notice tone="warning" p="sm" title={needs.length === 1 ? "Needs you" : `Needs you: ${needs.length} things`} data-testid="planner-needs-you">
-      <Stack gap="xs">
-        {needs.map((need, i) => (
-          <Group key={i} justify="space-between" wrap="wrap" gap="sm" data-testid="planner-need">
-            <Stack gap={2} style={{ flex: "1 1 240px" }}>
-              <Text size="sm">{need.what}</Text>
-              {need.action === "accept_fix" && <FixFacts need={need} />}
-            </Stack>
-            <NeedButton need={need} planning={planning} goalId={goalId} label={label} onDone={onDone} />
-          </Group>
-        ))}
-      </Stack>
-    </Notice>
+    <Notice
+      tone="warning"
+      p="sm"
+      title={needs.length === 1 ? "Needs you" : `Needs you: ${needs.length} things`}
+      data-testid="planner-needs-you"
+      action={
+        <Stack gap="xs" w="100%">
+          {needs.map((need, i) => (
+            <Group key={i} justify="space-between" wrap="wrap" gap="sm" data-testid="planner-need">
+              <Stack gap={2} style={{ flex: "1 1 240px" }}>
+                <Text size="sm">{need.what}</Text>
+                {need.action === "accept_fix" && <FixFacts need={need} />}
+              </Stack>
+              <NeedButton need={need} planning={planning} goalId={goalId} label={label} onDone={onDone} />
+            </Group>
+          ))}
+        </Stack>
+      }
+    />
   );
 }
 
@@ -262,7 +268,7 @@ export function PlannerUpdates({ goalId, open, changes, planning = false, label 
           )}
         </Stack>
       )}
-      {failed && <Notice tone="error" mt="sm" p="xs" data-testid="planner-update-refused"><Failed failure={failed} /></Notice>}
+      {failed && <Notice tone="error" mt="sm" p="xs" data-testid="planner-update-refused" action={{ none: "beside" }}><Failed failure={failed} /></Notice>}
       {read.error && !failed && (
         <Text size="sm" c="dimmed" mt="sm" pl={50} component="div">
           The planner could not write its latest update. It tries again every minute. Press Ask for an update to try now.

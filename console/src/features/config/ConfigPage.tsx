@@ -91,7 +91,7 @@ export function ConfigPage() {
         title="Configuration"
       />
       {source === "file" && (
-        <Notice tone="warning" icon={<IconInfoCircle />} mb="lg" title="This deployment reads its configuration from files">
+        <Notice tone="warning" icon={<IconInfoCircle />} mb="lg" title="This deployment reads its configuration from files" action={{ none: "elsewhere" }}>
           Muxxy stores the versions you save here, but its services use them only once MH_CONFIG_SOURCE is db.
         </Notice>
       )}
@@ -303,7 +303,8 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
         <StagedBar count={count} version={current.version} onEdit={() => setEditingJson(true)} onDiscard={discard} onReview={openReview} />
       )}
       {loose.length > 0 && (
-        <Notice tone="error" mb="md" title="Not saved. Fix these problems, then save again.">
+        // Only a save Muxxy refused leaves one, so whoever reads it can change the page.
+        <Notice tone="error" mb="md" title="Not saved. Fix these problems, then save again." action={<Button size="xs" variant="default" leftSection={<IconCode size={14} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>}>
           <List size="sm" spacing={4}>{loose.map((r) => <List.Item key={r}>{r}</List.Item>)}</List>
         </Notice>
       )}

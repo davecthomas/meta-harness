@@ -100,18 +100,24 @@ export function ReviewBanner({ task, events }: { task: Task; events: MhEvent[] }
   const review = reviewsInProgress(events).find((r) => r.task_id === task.id);
   if (!review) return null;
   return (
-    <Notice tone="review" title="An agent is reviewing this pull request now" icon={<IconEye size={18} />} mb="md" data-testid="review-banner">
-      <Stack gap="sm" align="flex-start">
-        <Text size="sm">
-          The review started {ago(review.since)}. If you take it over, you give the verdict once the agent's review finishes. You can also comment
-          on the diff's lines. Your comments post to the pull request with your name in their text.
-        </Text>
-        <Group gap="sm">
+    <Notice
+      tone="review"
+      title="An agent is reviewing this pull request now"
+      icon={<IconEye size={18} />}
+      mb="md"
+      data-testid="review-banner"
+      action={
+        <>
           <TakeOverReview task={task} />
           <Button component={Link} to={address(task.id, { tab: "changes" })} size="xs" variant="light" color="violet" leftSection={<IconEye size={14} />}>Open the diff</Button>
           {task.pr_url && <PrLink url={task.pr_url} />}
-        </Group>
-      </Stack>
+        </>
+      }
+    >
+      <Text size="sm">
+        The review started {ago(review.since)}. If you take it over, you give the verdict once the agent's review finishes. You can also comment
+        on the diff's lines. Your comments post to the pull request with your name in their text.
+      </Text>
     </Notice>
   );
 }

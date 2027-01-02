@@ -178,6 +178,17 @@ test("an invalid plan lists its reasons in plain words and can't be approved", a
   expect(screen.queryByText(/depends on ghost/)).toBeNull();
   // The plan's decision offers no approval for it, so none is drawn.
   expect(screen.queryByRole("button", { name: "Approve the plan" })).toBeNull();
+  // Its own button opens the dialog that asks for a new one.
+  fireEvent.click(within(screen.getByTestId("plan-invalid")).getByRole("button", { name: "Ask for a new plan" }));
+  expect(await screen.findByRole("dialog", { name: "Ask for a new plan" })).toBeTruthy();
+});
+
+test("a task with no acceptance checks says so with the button that edits it", async () => {
+  show(planned({ drafts: [{ ...draft("store"), body: "Build the store." }] }));
+  const card = within(await screen.findByTestId("draft-store"));
+  expect(card.getByText(/No acceptance checks: the body needs/)).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: "Edit store to add its checks" }));
+  expect(within(await screen.findByRole("dialog", { name: "Edit store" })).getByLabelText("Body")).toBeTruthy();
 });
 
 test("while the planner writes a new version, the last version's problems are not shown", async () => {
@@ -201,6 +212,8 @@ test("at YOLO, a version Muxxy is about to plan again says so in place of asking
   const box = await screen.findByTestId("plan-invalid");
   expect(within(box).getByText("This version had problems. Muxxy is planning again.")).toBeTruthy();
   expect(within(box).getByText(/splits VL-1/)).toBeTruthy();
+  // It ends by itself: there is nothing to press.
+  expect(within(box).queryByRole("button")).toBeNull();
 });
 
 test("an edit is held until saved as the next version, and the plan can't be approved before that", async () => {
@@ -598,6 +611,40 @@ test("switching a split issue to Run as it is removes its new tasks in the same 
   const put = asked.find((a) => a.method === "PUT")!;
   expect(put.body.drafts).toEqual([]);
   expect(put.body.items.map((i: PlanItem) => [i.ref, i.decision, i.replaced_by])).toEqual([["jira:VL-1", "keep", []], ["jira:VL-2", "keep", []], ["jira:VL-3", "leave_out", []]]);
+  // Once it is saved there is no switch to undo.
+  await waitFor(() => expect(screen.queryByTestId("plan-replaced-jira:VL-2")).toBeNull());
+});
+
+test("Undo puts back the new tasks and the decision a switch removed, and nothing is left to save", async () => {
+  show(OVER_ISSUES(), JIRA_GOAL);
+  const big = await screen.findByTestId("plan-issue-jira:VL-2");
+  fireEvent.click(within(big).getByRole("radio", { name: "Run as it is" }));
+  const said = await screen.findByTestId("plan-replaced-jira:VL-2");
+  expect(screen.queryByTestId("draft-store")).toBeNull();
+  // The button beside it does what Discard would, and leaves the other edits alone.
+  expect(said.textContent).not.toContain("Discard");
+
+  fireEvent.click(within(said).getByRole("button", { name: "Undo" }));
+
+  expect(screen.queryByTestId("plan-replaced-jira:VL-2")).toBeNull();
+  expect((within(big).getByRole("radio", { name: "Split" }) as HTMLInputElement).checked).toBe(true);
+  expect(screen.getByTestId("draft-store")).toBeTruthy();
+  expect(screen.getByTestId("draft-api")).toBeTruthy();
+  expect(screen.queryByText("Edits not saved yet")).toBeNull();
+});
+
+test("Undo of a switch keeps an edit made after it", async () => {
+  const { asked } = show(OVER_ISSUES(), JIRA_GOAL);
+  const big = await screen.findByTestId("plan-issue-jira:VL-2");
+  fireEvent.click(within(big).getByRole("radio", { name: "Run as it is" }));
+  fireEvent.change(within(big).getByRole("textbox", { name: "Why, for VL-2" }), { target: { value: "Three changes." } });
+  fireEvent.click(within(await screen.findByTestId("plan-replaced-jira:VL-2")).getByRole("button", { name: "Undo" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Save as version 2" }));
+  await waitFor(() => expect(asked.some((a) => a.method === "PUT")).toBe(true));
+  const put = asked.find((a) => a.method === "PUT")!;
+  expect(put.body.drafts).toEqual(OVER_ISSUES().plan!.drafts);
+  expect(put.body.items).toEqual(DECIDED.map((i) => (i.ref === "jira:VL-2" ? { ...i, reason: "Three changes." } : i)));
 });
 
 test("an operator changes a decision, which is saved with the plan as its next version", async () => {

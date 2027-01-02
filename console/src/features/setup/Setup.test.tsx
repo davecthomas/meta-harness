@@ -278,4 +278,13 @@ test("a project with no pick-up status shows the tracker's refusal in the worksp
   const warning = await screen.findByTestId("no-pickup-status");
   expect(warning.textContent).toContain("so Muxxy picks up none of its issues and files none there. A sysadmin chooses one under Configuration");
   expect(warning.textContent).toContain("Ask a sysadmin to choose one.");
+  expect(within(warning).queryByRole("link")).toBeNull();
+  cleanup();
+
+  // A sysadmin chooses it, so the warning leads there and asks nobody.
+  serve({ ...FINISHED, goals: 0, pickup: "unset" });
+  open("/setup?step=workspace", true);
+  const mine = await screen.findByTestId("no-pickup-status");
+  expect(mine.textContent).not.toContain("Ask a sysadmin");
+  expect(within(mine).getByRole("link", { name: "Open Issue trackers" }).getAttribute("href")).toBe("/config?kind=trackers");
 });

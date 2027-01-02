@@ -30,7 +30,7 @@ export function SetAsideButton({ goalId, issue, onDone }: { goalId: string; issu
       >
         {label}
       </Button>
-      {action.failed && <Notice tone="error">{action.failed.said} {action.failed.next}</Notice>}
+      {action.failed && <Notice tone="error" action={{ none: "beside" }}>{action.failed.said} {action.failed.next}</Notice>}
     </Stack>
   );
 }

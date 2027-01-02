@@ -93,6 +93,8 @@ test("when leaving them all out leaves nothing to plan, the dialog says the goal
   fireEvent.click(screen.getByRole("button", { name: "Choose issues" }));
   fireEvent.click(await screen.findByRole("button", { name: "Leave out all 2" }));
   expect(await screen.findByText(/The goal has no issues left to plan, so it hasn't started\. Add issues to it, then start it\./)).toBeTruthy();
+  // The step of the goal's change page that picks its issues.
+  expect(screen.getByRole("link", { name: "Add issues" }).getAttribute("href")).toBe("/goals/g-1/change?step=3");
   expect(screen.queryByTestId("action-failed")).toBeNull();
 });
 

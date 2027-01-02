@@ -4,10 +4,10 @@ import { IconChevronUp, IconX } from "@tabler/icons-react";
 import { ActionIconButton } from "../../components/ActionIconButton";
 import { InlineField } from "../../components/InlineField";
 import { ModelMenu, type MenuModel } from "../../components/ModelMenu";
-import { Notice } from "../../components/Notice";
 import { modelName, modelPrice, number, type PricedModel } from "../../display";
 import type { ModelPlace } from "./api";
 import { Reasons } from "./ConfigViews";
+import { ModelWarning } from "./ModelWarning";
 import { withModels, type ModelsDraft } from "./modelsDraft";
 import { move } from "./staging";
 
@@ -23,11 +23,7 @@ export function PlaceNotes({ place, draft }: { place: ModelPlace; draft: ModelsD
   return (
     <>
       <Reasons reasons={draft.state.problems.filter((problem) => problem.at === place.at).map((problem) => problem.says)} />
-      {warnings.length > 0 && (
-        <Notice tone="warning" p="xs">
-          <Stack gap={2}>{warnings.map((warning) => <Text key={warning.says} size="xs">{warning.says}</Text>)}</Stack>
-        </Notice>
-      )}
+      {warnings.map((warning) => <ModelWarning key={warning.says} warning={warning} draft={draft} small />)}
     </>
   );
 }
