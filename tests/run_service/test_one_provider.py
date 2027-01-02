@@ -16,9 +16,11 @@ POLICY = json.loads((REPO_ROOT / "config" / "task_policy.json").read_text())
 MODELS = json.loads((REPO_ROOT / "config" / "models.json").read_text())
 
 
-def _reviewers(monkeypatch, author: str, providers: list[str] | None) -> list[str]:
+def _reviewers(monkeypatch, author: str, providers: list[str] | None, **told: str | None) -> list[str]:
+    """The models that review the author's pull request. told: what else the planner answers of the goal's owner."""
+
     async def who_pays(task_id):
-        return {"owner": "ana@example.com", "providers": providers} if providers is not None else None
+        return {"owner": "ana@example.com", "providers": providers, **told} if providers is not None or told else None
 
     monkeypatch.setattr(activities, "_who_pays", who_pays)
     monkeypatch.setattr(routing, "task_policy", lambda: copy.deepcopy(POLICY))
@@ -40,6 +42,25 @@ def test_an_openai_only_owners_work_is_reviewed_by_another_openai_model(monkeypa
 
 def test_with_the_deployments_keys_every_reviewer_but_the_author_stays_in_order(monkeypatch):
     assert _reviewers(monkeypatch, "claude:claude-opus-5-5", None) == ["gpt-6-sol", "claude-sonnet-5-5", "gpt-5.6-luna"]
+
+
+def test_the_model_the_owner_picked_for_reviews_goes_first_then_the_policys_order(monkeypatch):
+    opus, sonnet = "claude:claude-opus-5-5", "claude:claude-sonnet-5-5"
+
+    assert _reviewers(monkeypatch, opus, None, reviews_pick=sonnet) == [
+        "claude-sonnet-5-5",
+        "gpt-6-sol",
+        "gpt-5.6-luna",
+    ]
+    assert _reviewers(monkeypatch, sonnet, None, reviews_pick=sonnet) == [
+        "claude-opus-5-5",
+        "gpt-6-sol",
+        "gpt-5.6-luna",
+    ], "the model that wrote the change reviews none of it, picked or not"
+    assert _reviewers(monkeypatch, opus, ["openai"], reviews_pick=sonnet) == ["gpt-6-sol", "gpt-5.6-luna"], (
+        "the owner's keys cannot run the pick"
+    )
+    assert _reviewers(monkeypatch, opus, None, reviews_pick=None) == ["gpt-6-sol", "claude-sonnet-5-5", "gpt-5.6-luna"]
 
 
 def test_each_tier_has_a_second_model_of_each_provider_so_a_failed_run_has_a_next_one():

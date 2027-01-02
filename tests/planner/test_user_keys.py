@@ -472,11 +472,19 @@ def test_the_run_service_is_told_whose_profile_pays_for_a_task(keys):
         "owner": ana,
         "profile_id": user_keys.user_id(ana),
         "models": {},
+        "reviews_pick": None,
         "providers": ["anthropic"],
         # Her profile for each job with a second model she can use: none here, with one key.
         "job_profiles": {},
     }, "her profile, and what the router needs: her own models, and the providers she has a key for"
     assert user_keys.user_id(ana) in gateway.profiles
+    # The model she picked for reviews, while her keys can run it.
+    mine = client.get("/v1/me/settings", headers=_as(ana)).json()
+    policy = client.get("/v1/me/defaults", headers=_as(ana)).json()["job_models"][1]["models"]
+    for pick, runs in ((policy[-1], policy[-1]), ("openai-responses:gpt-6-sol", None)):
+        mine["overrides"]["job_models"] = {"reviews": [pick]}
+        assert client.put("/v1/me/settings", json=mine, headers=_as(ana)).status_code == 200
+        assert client.get("/v1/payer?task_id=t-1", headers=service).json()["reviews_pick"] == runs
     assert client.get("/v1/payer?task_id=t-2", headers=service).json() == {"owner": None, "profile_id": None}
     assert client.get("/v1/payer?task_id=t-1", headers=_as(ana)).status_code == 403, "not a console user's to ask"
 

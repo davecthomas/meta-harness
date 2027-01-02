@@ -7,7 +7,8 @@ from unittest.mock import Mock, call
 import pytest
 from psycopg.types.json import Jsonb
 
-from meta_harness import db
+from meta_harness import db, overrides
+from meta_harness.config import store as config_store
 from meta_harness.health import dispatch, settings as health_settings
 from meta_harness.planner import actions, plan_review, planning, planning_spend, plans, review_run
 from meta_harness.planner.tracker import Issue
@@ -161,6 +162,31 @@ def test_the_review_pins_every_reviewer_of_another_family_in_order(world, monkey
     _review(client, tasks, events, goal)
     task = next(t for t in tasks.tasks.values() if is_plan_review(t))
     assert task["pin"] == ",".join(other)
+
+
+def test_the_planners_family_is_the_one_its_owner_picked_to_plan_and_a_reviews_pick_of_it_is_passed_over(monkeypatch):
+    claude, openai = "harness:pi-plan/claude:claude-opus-5-5", "harness:pi-plan/openai-responses:gpt-6-sol"
+    reviews = [pair.replace("pi-plan", "pi-review") for pair in (claude, openai)]
+    config = {"candidate": claude, "candidates": [claude, openai], "adversarial_review": {"reviewers": reviews}}
+    documents = {"planning": config, "task_policy": {"review": {"reviewers": reviews}}}
+    monkeypatch.setattr(config_store, "current_document", documents.__getitem__)
+    monkeypatch.setattr(review_run, "spend_limit", lambda: Decimal("1"))
+    monkeypatch.setattr(review_run, "this_run", lambda subject, goal_id: [])
+    monkeypatch.setattr(plan_review.PLAN, "may_review", lambda *_: True, raising=False)
+    picked: dict[str, list[str]] = {}
+    monkeypatch.setattr(overrides, "of", lambda user: {"job_models": picked} if user == "ana@example.com" else {})
+    goal = {"id": "g", "owner": "ana@example.com"}
+
+    def pins() -> list[str]:
+        decided = review_run._decide(plan_review.PLAN, goal, {"version": 1}, "ana@example.com")
+        assert decided is not None
+        return decided.reviewers
+
+    assert pins() == [reviews[1]], "the sysadmin's first planner is Claude"
+    picked["reviews"] = ["claude:claude-opus-5-5"]
+    assert pins() == [reviews[1]], "her reviewer is of the planner's family, so it reviews no plan"
+    picked["planning"] = ["openai-responses:gpt-6-sol"]
+    assert pins() == [reviews[0]], "she picked another family to plan, and Claude reviews it"
 
 
 def test_a_reviews_findings_are_read_from_what_the_review_tool_records():
