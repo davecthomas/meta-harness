@@ -22,17 +22,20 @@ class Alert:
 
 
 def in_use() -> list[Alert]:
-    """Read the saved choices against the last complete catalog, even after a failed refresh."""
+    """The models in use that are going away, from the one list of what can be replaced (replacements.offers): the
+    saved choices against the last complete catalog, even after a failed refresh. One alert for each engine's name,
+    which is what a notice and its record are kept by."""
     current = catalog.current()
     if current is None:
         return []
     _, document = store.active_document("ai_models")
-    alerts = []
-    for name, uses in replacements.usage(document).items():
-        model = current.models.get(name)
-        if not uses or not model or (standing := model.standing) not in STANDINGS:
-            continue
-        alerts.append(Alert(name, standing, model.sunset_date, model.replacement, uses))
+    uses = replacements.usage(document)
+    going = [use.model for offer in replacements.offers(document, current) for use in offer.uses]
+    alerts = [
+        Alert(model.name, model.standing, model.sunset_date, model.replacement, uses[model.name])
+        for model in going
+        if model.standing in STANDINGS
+    ]
     return sorted(alerts, key=lambda a: (STANDINGS.index(a.standing), a.sunset_date is None, a.sunset_date, a.model))
 
 

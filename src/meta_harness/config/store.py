@@ -102,17 +102,25 @@ def check(
 ) -> None:
     if kind == "ai_models":
         before = before or _snapshot(conn, kind)
-        reasons = ai_models.check(document, others(conn, kind), before, replace_embedding=replace_embedding)
+        problems = ai_models.check(document, others(conn, kind), before, replace_embedding=replace_embedding)
+        reasons = [problem.says for problem in problems]
     else:
         reasons = KINDS[kind].check(document, others(conn, kind))
     if reasons:
         raise ConfigError(reasons)
 
 
+def proposed(kind: str, document: dict[str, Any]) -> dict[str, Any]:
+    """A document someone proposes, as it is checked and saved: the AI models' in its one saved form
+    (ai_models.normalized), every other kind's as it came."""
+    return ai_models.normalized(document) if kind == "ai_models" else document
+
+
 def save(conn: psycopg.Connection, kind: str, document: dict[str, Any], who: str, note: str | None) -> dict[str, Any]:
     """Checks a document and makes it the kind's active version. Raises ConfigError with every reason."""
     # Seed first, so the deployment's shipped version is always version 1 and can be rolled back to.
     active(conn, kind)
+    document = proposed(kind, document)
     with conn.transaction():
         check(conn, kind, document)
         _read_by_services(conn, kind)
@@ -129,6 +137,7 @@ def change(
     with conn.transaction():
         before = _snapshot(conn, kind)
         document, note = update(deepcopy(before.active), before.current)
+        document = proposed(kind, document)
         check(conn, kind, document, before=before, replace_embedding=True)
         _read_by_services(conn, kind)
         return _insert(conn, kind, document, who, note, "edit", None)
@@ -151,7 +160,7 @@ def rollback(
         ).fetchone()
         if row is None:
             raise LookupError(f"{kind} has no version {version}")
-        document = _row(conn, row)["document"]
+        document = proposed(kind, _row(conn, row)["document"])
         check(conn, kind, document, replace_embedding=True)
         if extra is not None:
             extra(document)

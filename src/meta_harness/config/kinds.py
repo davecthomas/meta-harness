@@ -35,7 +35,7 @@ from ai_api_unified.routing.router_config import AIRouterClassifierConfig, load_
 
 from meta_harness.config.skills import check_skills, seed_skills
 from meta_harness.trackers import registry as tracker_registry
-from meta_harness.run_service.routing import output_limits, replaced_engine_reason
+from meta_harness.run_service.routing import replaced_engine_reason
 
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import display, errors
@@ -129,15 +129,17 @@ def seed_planning() -> dict[str, Any]:
 def check_planning(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = None) -> list[str]:
     """Problems with the planning configuration. The candidate's profile is checked against the profiles when
     others holds them: a planning run records its plan with create_issue, so its profile must have it."""
+    from meta_harness.config import ai_models
+
     reasons = []
     candidate = document.get("candidate")
     profile = ""
-    if not isinstance(candidate, str) or not candidate.startswith("harness:") or "/" not in candidate:
+    if not isinstance(candidate, str) or not candidate.startswith(ai_models.PAIR) or "/" not in candidate:
         reasons.append(
             "candidate must be harness:<profile>/<engine>:<model>: the profile and model a planning task runs on"
         )
     else:
-        profile, _, pair = candidate.removeprefix("harness:").partition("/")
+        profile, pair = ai_models.split(candidate)
         if not profile or ":" not in pair or not all(pair.split(":", 1)):
             reasons.append("candidate must be harness:<profile>/<engine>:<model>: pick a profile and a model")
     known = (others or {}).get("profiles", {}).get("profiles")
@@ -582,9 +584,11 @@ def check_task_policy(
     reasons += check_turn_limits(document.get("max_turns_by_size"))
     if others is not None:
         profiles = (others.get("profiles") or {}).get("profiles", {})
+        from meta_harness.config import ai_models
+
         for pair in reviewers:
-            profile, slash, inner = pair.removeprefix("harness:").partition("/")
-            if not pair.startswith("harness:") or not slash or ":" not in inner:
+            profile, inner = ai_models.split(pair)
+            if not pair.startswith(ai_models.PAIR) or "/" not in pair or ":" not in inner:
                 reasons.append(f"reviewer {pair} is not harness:<profile>/<engine>:<model>")
             elif profile not in profiles:
                 reasons.append(
@@ -606,17 +610,33 @@ def check_classifiers(config: AIRouterClassifierConfig) -> list[str]:
     return reasons
 
 
-def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+# Where a reason about the router belongs on the AI models page: the classifiers, or nowhere in particular.
+AT_CLASSIFIER, AT_NONE = "classifier", ""
+
+
+def tier_place(name: Any) -> str:
+    """The place a reason about one coding tier belongs, as the AI models page names it (ai_models.places)."""
+    return f"tier:{name}"
+
+
+def tier_problems(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[tuple[str, str]]:
+    """What is wrong with the router section, each reason with the place it is about: a tier (tier_place), the
+    classifiers (AT_CLASSIFIER) or the section as a whole (AT_NONE). The AI models page shows each reason at its
+    place, so nothing reads a sentence's first words to find it."""
+    from meta_harness.config import ai_models
+
     try:
         config = load_router_config(json.dumps(document))
     except ValueError as err:
-        return [f"the router configuration could not be read: {err}. Fix that and save again"]
-    reasons = check_classifiers(config.classifier) if config.classifier else []
+        return [(AT_NONE, f"the router configuration could not be read: {err}. Fix that and save again")]
+    found = [(AT_CLASSIFIER, reason) for reason in (check_classifiers(config.classifier) if config.classifier else [])]
     if config.default_tier is None:
-        reasons.append("default_tier is required: the router needs a tier for a task the classifier cannot place")
+        found.append(
+            (AT_NONE, "default_tier is required: the router needs a tier for a task the classifier cannot place")
+        )
     profiles = (others.get("profiles") or {}).get("profiles", {})
-    _, coding_limits = output_limits()
     for tier in config.tiers:
+        reasons = []
         thinking = getattr(tier.thinking, "value", tier.thinking)
         if thinking is not None and thinking not in THINKING_LEVELS:
             reasons.append(
@@ -626,9 +646,9 @@ def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
             reasons.append(f"tier {tier.name} has no models: add at least one")
         for candidate in tier.candidates:
             label = f"{candidate.engine}:{candidate.model}"
-            profile, slash, inner = candidate.model.partition("/")
+            profile, inner = ai_models.split(label)
             engine, colon, model = inner.partition(":")
-            if candidate.engine != "harness" or not (slash and colon and profile and engine and model):
+            if not (colon and profile and engine and model):
                 reasons.append(f"tier {tier.name}: {label} is not harness:<profile>/<engine>:<model>")
             elif profile not in profiles:
                 reasons.append(
@@ -636,12 +656,16 @@ def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
                 )
             elif why := replaced_engine_reason(label, engine):
                 reasons.append(f"tier {tier.name}: {why}")
-            elif model not in coding_limits:
-                reasons.append(f"tier {tier.name} uses {inner}, which has no coding output limit. Pick another model.")
-    return reasons
+        found += [(tier_place(tier.name), reason) for reason in reasons]
+    return found
+
+
+def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+    return [reason for _, reason in tier_problems(document, others)]
 
 
 def check_profiles(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+    from meta_harness.config import ai_models
     from meta_harness.run_service.routing import profile_errors
 
     profiles = document.get("profiles")
@@ -674,7 +698,8 @@ def check_profiles(document: dict[str, Any], others: dict[str, dict[str, Any]]) 
     tiers = models.get("router") or others.get("tiers") or {}
     for tier in tiers.get("tiers", []):
         for model in tier.get("models", []):
-            name = str(model).removeprefix("harness:").split("/", 1)[0]
+            on, bare = ai_models.split(model)
+            name = on or bare.split("/", 1)[0]
             if name not in profiles:
                 reasons.append(
                     f"tier {tier.get('name')} still uses the profile {name}. Change the tier first, then remove the profile"
@@ -746,7 +771,7 @@ def _seed_models() -> dict[str, Any]:
 def _check_models(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
     from meta_harness.config import ai_models
 
-    return ai_models.check(document, others)
+    return [problem.says for problem in ai_models.check(document, others)]
 
 
 def _seed_other_harnesses() -> dict[str, Any]:

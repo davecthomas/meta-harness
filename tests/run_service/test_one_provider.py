@@ -1,6 +1,6 @@
 """A user who has set one provider's key gets every task run and reviewed on that provider's models: the
 reviewers are picked from what their keys can run, each tier has a second model of each provider, and a
-configuration that would leave such a user without a model or a review is refused."""
+configuration that would leave such a user without a model or a review warns the sysadmin with its fix."""
 
 import asyncio
 import copy
@@ -55,33 +55,39 @@ def _document() -> dict:
     return copy.deepcopy(ai_models.seed())
 
 
-def test_the_shipped_models_leave_no_one_provider_user_without_a_review():
-    document = _document()
-    assert ai_models.one_provider(document["router"], document["jobs"]) == []
+def _only(*providers: str, people: int = 1) -> dict[frozenset[str], int]:
+    return {frozenset(providers): people}
 
 
-def test_a_review_list_with_one_model_of_a_provider_is_refused_with_what_to_add():
+def test_the_shipped_models_leave_no_one_provider_user_without_a_model_or_a_review(model_catalog):
+    holders = {**_only("anthropic"), **_only("openai")}
+    assert ai_models.warnings(_document(), model_catalog, holders) == []
+
+
+def test_a_review_list_with_one_model_of_a_provider_warns_for_the_people_it_leaves_without_reviews(model_catalog):
     document = _document()
     document["jobs"]["pr_review"]["models"] = ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"]
 
-    reasons = ai_models.one_provider(document["router"], document["jobs"])
+    found = ai_models.warnings(document, model_catalog, {**_only("anthropic"), **_only("openai", people=2)})
 
-    assert any(
-        r.startswith("Review a pull request has no other Anthropic model to review claude:claude-opus-5-5.")
-        and "Add a second Anthropic model" in r
-        for r in reasons
-    )
-    assert any(
-        r.startswith("Review a pull request has no other OpenAI model to review openai-responses:gpt-6-sol.")
-        for r in reasons
-    )
+    assert [(warning["at"], warning["says"]) for warning in found] == [
+        ("job:pr_review", "1 person has only an Anthropic key. Their pull requests would get no reviews."),
+        ("job:pr_review", "2 people have only an OpenAI key. Their pull requests would get no reviews."),
+    ]
+    assert found[0]["fix"]["label"] == "Add claude-sonnet-5-5 to Review a pull request"
+    assert ai_models.warnings(document, model_catalog, {}) == [], "with nobody affected it says nothing"
 
 
-def test_a_tier_with_no_model_of_a_provider_another_tier_uses_is_refused():
+def test_a_tier_with_no_model_of_a_provider_warns_for_the_people_who_hold_only_its_key(model_catalog):
     document = _document()
     tier = document["router"]["tiers"][0]
     tier["models"] = [m for m in tier["models"] if "/claude:" in m]
 
-    reasons = ai_models.one_provider(document["router"], document["jobs"])
+    (warning,) = ai_models.warnings(document, model_catalog, _only("openai"))
 
-    assert any(f"tier {tier['name']} has no OpenAI model" in r and "Add one of OpenAI's models" in r for r in reasons)
+    assert warning["at"] == f"tier:{tier['name']}"
+    assert warning["says"] == f"1 person has only an OpenAI key. Muxxy can't run their {tier['name']} tasks."
+    # The newest OpenAI model another tier uses goes in, on the tier's own profile.
+    fixed = warning["fix"]["document"]["router"]["tiers"][0]["models"]
+    assert fixed[-1] == "harness:pi-lean/openai-responses:gpt-6-sol" and fixed[:-1] == tier["models"]
+    assert ai_models.warnings(warning["fix"]["document"], model_catalog, _only("openai")) == []

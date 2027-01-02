@@ -11,6 +11,9 @@ import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from meta_harness import db
+from meta_harness.work import Work
+
 
 class PlannerDefaults(BaseModel):
     """What the New goal form starts from."""
@@ -115,6 +118,46 @@ def write(conn: psycopg.Connection, identity: str, settings: UserSettings) -> Us
             (identity, Jsonb(settings.model_dump(mode="json"))),
         )
     return settings
+
+
+MOVES = Work.for_deployment("settings: move people's own picks of a replaced model")
+
+
+def move_picks(swaps: dict[str, str]) -> dict[str, dict[str, dict[str, list[str]]]]:
+    """Changes every person's own pick of a replaced model to the model that took its place, and returns who changed:
+    by person, each tier's pick before and after (`from`, `to`). A pick is one model alone for a tier, saved as
+    <engine>:<model> or as a harness pair, and it keeps its form. A longer list is the person's own order, which is
+    left as it is. swaps: each replaced <engine>:<model> with the one that took its place. It changes other people's
+    rows, so it runs as the deployment's own work."""
+    from meta_harness.config import ai_models
+
+    changed: dict[str, dict[str, dict[str, list[str]]]] = {}
+    with db.session(MOVES, autocommit=True) as conn, conn.transaction():
+        rows = conn.execute(
+            "SELECT identity, settings->'overrides'->'models' FROM planner.user_settings "
+            "WHERE jsonb_typeof(settings->'overrides'->'models') = 'object' FOR UPDATE"
+        ).fetchall()
+        for identity, models in rows:
+            moved = {}
+            for tier, picked in models.items():
+                if not isinstance(picked, list) or len(picked) != 1:
+                    continue
+                profile, model = ai_models.split(picked[0])
+                if model in swaps:
+                    new = swaps[model]
+                    moved[tier] = {
+                        "from": picked,
+                        "to": ai_models.pairs({"profile": profile, "models": [new]}) if profile else [new],
+                    }
+            if moved:
+                models = {**models, **{tier: change["to"] for tier, change in moved.items()}}
+                conn.execute(
+                    "UPDATE planner.user_settings SET settings = jsonb_set(settings, '{overrides,models}', %s), "
+                    "updated_at = now() WHERE identity = %s",
+                    (Jsonb(models), identity),
+                )
+                changed[identity] = moved
+    return changed
 
 
 def saved_overrides(conn: psycopg.Connection, identity: str) -> tuple[Any] | None:

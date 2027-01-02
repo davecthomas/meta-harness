@@ -364,6 +364,11 @@ def model_name(name: str) -> str:
     return model.partition(":")[2] or model
 
 
+def listed(names: list[str]) -> str:
+    """Names as a sentence lists them: "a", "a and b", "a, b and c"."""
+    return " and ".join(part for part in (", ".join(names[:-1]), *names[-1:]) if part)
+
+
 def _load_defaults() -> None:
     """Writes each kind of value once in the default locale and time zone, so Babel and zoneinfo read their files
     now, outside any workflow. A workflow writes only in the defaults, and the Temporal sandbox refuses a file

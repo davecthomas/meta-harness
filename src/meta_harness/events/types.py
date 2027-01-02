@@ -2971,8 +2971,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "user_first_sign_in": ("users", "needs"),
     "user_invite_sent": ("users", "needs"),
     "user_invited": ("users",),
-    "user_key_removed": ("account", "needs"),
-    "user_key_set": ("account", "needs"),
+    "user_key_removed": ("account", "needs", "config"),
+    "user_key_set": ("account", "needs", "config"),
     # The person's notices due, which the console reads to celebrate a milestone (planner/notices.py).
     "user_notice_due": ("notices",),
     "user_role_changed": ("users",),

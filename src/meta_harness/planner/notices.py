@@ -7,8 +7,10 @@ Each notice is a row of `planner.user_notice`, kept under its person, whose row 
 their own (row_rules.py). It is due from when it is added until a console marks it seen, on whichever device the
 person opens a page first, so it shows once. `milestones.py` adds a person's milestones: their first merged pull
 request and their first goal met. `trust.py` adds the one a Muxxy dev gets the first time they are trusted. A
-sysadmin's Stop of one of their goals adds a notice that names the reason (goal_moves.stop). Every other notice for one person is added the same way (`add`), with its kind in KINDS, and the
-console reads it with the same read and marks it with the same send.
+sysadmin's Stop of one of their goals adds a notice that names the reason (goal_moves.stop), and a sysadmin's
+replacement of AI models adds one for each person whose goals ran on a replaced model (model_swaps.py). Every
+other notice for one person is added the same way (`add`), with its kind in KINDS, and the console reads it with
+the same read and marks it with the same send.
 
 Each kind says the line that names it and whether the console celebrates it, with the octopus and confetti
 (console/src/features/celebrate). A celebrated notice is marked seen as it shows; any other stays until the person
@@ -38,6 +40,9 @@ FIRST_GOAL_MET = "first_goal_met"
 TRUSTED = "trusted"
 # A sysadmin stopped one of the person's goals: its key names the goal and the stop, so each stop is told.
 GOAL_STOPPED = "goal_stopped"
+# A sysadmin replaced models that the person's goals underway ran on: its key names the saved version, so each
+# replacement is told once (model_swaps.py).
+MODELS_REPLACED = "models_replaced"
 # A notice is added for its person by whatever finds it, such as a pass that acts for nobody or a sysadmin's
 # request. A write that returns its row is held to the read rule, so it is written as the deployment's own work.
 ADDS = Work.for_deployment("notices: add one for a person")
@@ -67,6 +72,7 @@ KINDS: dict[str, Kind] = {
         "trust_level_changed",
     ),
     GOAL_STOPPED: Kind(lambda facts: said.sysadmin_stopped(str(facts.get("reason") or "")), False, "goal_changed"),
+    MODELS_REPLACED: Kind(lambda facts: said.models_replaced(facts.get("swaps") or []), False, "config_changed"),
 }
 
 

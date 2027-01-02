@@ -1,6 +1,7 @@
 """The running gateway's model list. Keep a complete answer across outages and service restarts."""
 
 import asyncio
+import re
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -174,6 +175,32 @@ class Catalog:
         return {name for name, model in self.models.items() if kind in model.kinds}
 
 
+# One part of a model's name that is a version number: 5, 08 or 6.1.
+_NUMBER = re.compile(r"\d+(\.\d+)*")
+# A part with this many digits in a row is a date, such as 20251101 or the 2024 of 2024-08-06.
+_DATE_DIGITS = 4
+
+
+def family(model: str) -> tuple[str, tuple[int, ...]] | None:
+    """A model's family and its version, from its name: the name with its version number taken out, and the number
+    for ordering. So claude-opus-5-5 and claude-opus-5-6 are one family, as are gpt-6-sol and gpt-6.1-sol, while
+    gpt-6-sol and gpt-6-luna are two. None for a name that gives no version to order by: one with no number, with a
+    date in it (claude-opus-4-5-20251101), or with numbers in two places.
+
+    model: the name alone, with no engine. Two models are versions of one another only when they are also the same
+    provider's, which the caller checks. This is the one place the rule is written: what offers a newer version
+    reads it (replacements.offers)."""
+    parts = model.split("-")
+    numbered = [i for i, part in enumerate(parts) if _NUMBER.fullmatch(part)]
+    if not numbered or numbered != list(range(numbered[0], numbered[-1] + 1)):
+        return None
+    digits = [n for i in numbered for n in parts[i].split(".")]
+    if any(len(n) >= _DATE_DIGITS for n in digits):
+        return None
+    name = "-".join([*parts[: numbered[0]], "#", *parts[numbered[-1] + 1 :]])
+    return name, tuple(int(n) for n in digits)
+
+
 def _model(entry: _Entry, use: _Use, engine: str, kind: str) -> Model:
     """Keep prices with their engine, including when a classifier costs less than a text reply."""
     incoming, outgoing = use.input_usd_per_1m_tokens, use.output_usd_per_1m_tokens
@@ -203,7 +230,7 @@ def parse(document: Any, read_at: datetime | None = None) -> Catalog:
     except ValidationError as err:
         raise BadCatalog("The gateway returned an invalid model catalog. Check the gateway version.") from err
     listed = {(e.capability, e.engine): e for e in answer.engines}
-    _, coding_limits = routing.output_limits()
+    default_limit, own_limits = routing.output_limits()
     engines = []
     models: dict[str, Model] = {}
     for e in answer.engines:
@@ -245,7 +272,8 @@ def parse(document: Any, read_at: datetime | None = None) -> Catalog:
                         description_url=row.description_url,
                     )
                 if kind == "completions":
-                    row = replace(row, coding_output_limit=coding_limits.get(entry.model))
+                    # The limit a run sends: the model's own number, else the default.
+                    row = replace(row, coding_output_limit=own_limits.get(entry.model, default_limit))
                 # Keep unpriced text visible to alerts, but never offer it through a second use as a classifier.
                 seen.add(kind)
                 if old := models.get(row.name):
