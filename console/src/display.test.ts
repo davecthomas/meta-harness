@@ -21,6 +21,7 @@ import {
   hour,
   longDate,
   modelName,
+  modelsNamed,
   modelNames,
   modelPrice,
   modelRate,
@@ -303,6 +304,10 @@ test("a model reads by its name alone, whatever engine calls it and whatever har
   // Several read in their order, each name once: two profiles can run one model.
   expect(modelNames(["harness:pi-lean/claude:claude-opus-5-6", "harness:pi-careful/claude:claude-opus-5-6", "openai-responses:gpt-5.6-luna"])).toBe("claude-opus-5-6, gpt-5.6-luna");
   expect(modelNames([])).toBe("");
+  // A recorded sentence keeps its words, and each pair in it reads as the model's name.
+  expect(modelsNamed("review round 1 by harness:pi-review/claude:claude-opus-5-6 came back clean at 40077a9")).toBe("review round 1 by claude-opus-5-6 came back clean at 40077a9");
+  expect(modelsNamed("harness:pi-lean/claude:claude-sonnet-5-6 failed, then harness:pi-lean/ollama:qwen3:30b.")).toBe("claude-sonnet-5-6 failed, then qwen3:30b.");
+  expect(modelsNamed("held for budget")).toBe("held for budget");
 });
 
 test("a model's price says what 1 million tokens cost in and out, and an embedding model has the one price", () => {

@@ -407,6 +407,13 @@ export function modelNames(models: readonly string[]): string {
   return [...new Set(models.map((model) => modelName(String(model))))].join(", ");
 }
 
+// A sentence a service recorded, such as the reason of a status change, with each model in it named alone: "review
+// round 1 by harness:pi-review/claude:claude-opus-5-6 came back clean" reads "review round 1 by claude-opus-5-6 came
+// back clean". A record names a model by its pair, and a page that shows the record's words names it as a person does.
+export function modelsNamed(text: string): string {
+  return text.replace(/\bharness:[\w.-]+\/[\w.-]+:[\w.:-]+/g, (pair) => modelName(pair));
+}
+
 // What a model's price is written from, as the gateway's catalog lists the model (features/config/api.ts,
 // CatalogModel): the kinds of work it does and its prices for 1 million tokens.
 export interface PricedModel {
