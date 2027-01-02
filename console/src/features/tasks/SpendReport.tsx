@@ -4,7 +4,7 @@ import { Anchor, Badge, Center, Group, Loader, Progress, Stack, Table, Text } fr
 import { Link } from "react-router-dom";
 import { api, type TaskSpend } from "../../api";
 import { DataTable, Empty, ErrorAlert } from "../../components/ui";
-import { money, numberShort, share } from "../../display";
+import { modelName, money, numberShort, share } from "../../display";
 import { useData } from "../../data";
 import { handedOver } from "./handover";
 import { useTaskAddress } from "./taskAddress";
@@ -78,7 +78,7 @@ export function SpendReport({ taskId }: { taskId: string }) {
                 <Anchor component={Link} to={address(taskId, { run: run.run_id ?? "" })} size="sm">Run {run.attempt}</Anchor>
               </Table.Td>
               <Table.Td><Badge variant="light" tt="none" color={run.kind === "review" ? "grape" : run.kind === "fix" ? "orange" : "blue"}>{run.kind}</Badge></Table.Td>
-              <Table.Td><Text size="xs" ff="monospace">{(run.candidate ?? "").replace(/^harness:/, "")}</Text></Table.Td>
+              <Table.Td><Text size="xs" ff="monospace">{modelName(run.candidate ?? "")}</Text></Table.Td>
               <Table.Td><Text size="sm">{run.turns ?? ""}</Text></Table.Td>
               <Table.Td><Text size="sm">{tokens(run.input_tokens)}</Text></Table.Td>
               <Table.Td><Text size="sm">{cachedShare(run.input_tokens, run.cached_input_tokens)}</Text></Table.Td>

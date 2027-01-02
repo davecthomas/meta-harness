@@ -21,6 +21,7 @@ import {
   hour,
   longDate,
   modelName,
+  modelNames,
   modelPrice,
   modelRate,
   money,
@@ -299,6 +300,9 @@ test("a model reads by its name alone, whatever engine calls it and whatever har
   // A model's own name keeps its colon.
   expect(modelName("harness:pi-lean/ollama:qwen3:30b")).toBe("qwen3:30b");
   expect(modelName("claude-opus-5-6")).toBe("claude-opus-5-6");
+  // Several read in their order, each name once: two profiles can run one model.
+  expect(modelNames(["harness:pi-lean/claude:claude-opus-5-6", "harness:pi-careful/claude:claude-opus-5-6", "openai-responses:gpt-5.6-luna"])).toBe("claude-opus-5-6, gpt-5.6-luna");
+  expect(modelNames([])).toBe("");
 });
 
 test("a model's price says what 1 million tokens cost in and out, and an embedding model has the one price", () => {

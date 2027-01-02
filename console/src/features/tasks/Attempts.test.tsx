@@ -37,7 +37,8 @@ test("attempts show side by side, and Pick this one sends the operator's choice"
   const first = await screen.findByTestId("attempt-1");
   // How it ended, who ran it and what it changed read in words, not as the service names them.
   expect(within(first).getByText("Finished")).toBeTruthy();
-  expect(within(first).getByTestId("candidate-name").textContent).toBe("sonnet, profile pi-lean");
+  expect(within(first).getByTestId("candidate-name").textContent).toBe("sonnet");
+  expect(first.innerHTML).not.toContain("pi-lean");
   expect(within(first).getByText("$1.20 spent · 1 file changed · 3 lines added, 1 removed")).toBeTruthy();
   const second = screen.getByTestId("attempt-2");
   expect(within(second).getByText("Did not finish (last try)")).toBeTruthy();

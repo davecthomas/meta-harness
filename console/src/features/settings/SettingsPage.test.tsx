@@ -370,6 +370,42 @@ test("Coding models is first on Settings, with a menu on Muxxy's choice for each
   expect(section.textContent).not.toMatch(/harness|openai-responses|claude:/);
 });
 
+test("a regular user's Settings shows its Coding models menus, and reads none of the pages closed to them", async () => {
+  // The four kinds about harness profiles are none to a user (access_levels.py): the service answers 403 for each.
+  const CLOSED = /^\/v1\/config\/(ai_models|ai-models|tiers|profiles|skills)\b/;
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    if (CLOSED.test(url)) return Promise.resolve(new Response(JSON.stringify({ detail: "pat@example.com cannot see this." }), { status: 403, headers: { "Content-Type": "application/json" } }));
+    if (url === "/v1/me/settings") return respond({ ...SAVED, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null }, repos: {} } });
+    if (url === "/v1/repos") return respond({ repos: [] });
+    if (url === "/v1/me/defaults") return respond({ voice: {}, budgets: {}, planning: {}, coding: CODING });
+    if (url === "/v1/config/catalog") return respond(CATALOG);
+    return respond({});
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <Notifications />
+      <MemoryRouter>
+        <AccessProvider value={accessOf({ areas: { own_goal: "change", task_policy: "read", advanced: "read", ai_models: "none", tiers: "none", profiles: "none", skills: "none" } })}>
+          <SettingsPage />
+        </AccessProvider>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+
+  const easy = await menu("Easy tasks: Muxxy's choice");
+  await waitFor(() => expect(easy.textContent).toBe("Muxxy's choiceluna, $0.20 in, $1.20 out"));
+  fireEvent.click(await menu("Standard tasks: Muxxy's choice"));
+  expect((await list("Standard tasks")).getAllByRole("option")).toHaveLength(5);
+  // The menus come from the two reads open to every user.
+  expect(asked).toContain("/v1/me/defaults");
+  expect(asked).toContain("/v1/config/catalog");
+  expect(asked.filter((url) => CLOSED.test(url))).toEqual([]);
+  // No part of the page says a read failed.
+  expect(screen.queryAllByRole("alert").map((alert) => alert.textContent).join("")).toBe("");
+});
+
 test("an open menu lists Muxxy's choice with the model it means, then each model with its price, cheapest first", async () => {
   codingModels(undefined);
 

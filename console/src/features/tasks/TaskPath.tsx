@@ -7,7 +7,7 @@ import { boxIcon, boxKind, KIND_COLORS } from "./kinds";
 import { useNow } from "../../clock";
 import type { MhEvent, PullChecks, TaskStanding } from "../../api";
 import { Said } from "../../components/Said";
-import { dateTimeWithZone, duration, durationWords, money, timeWithZone } from "../../display";
+import { dateTimeWithZone, duration, durationWords, modelName, money, timeWithZone } from "../../display";
 import { type BoxColor } from "../../components/boxBorder";
 import { DiagramCard } from "../../diagram/Card";
 import { LINE, LINE_WIDTH } from "../../diagram/line";
@@ -20,7 +20,7 @@ import { WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { taskLive } from "./shownStatus";
 import { Timeline } from "./Timeline";
-import { COLUMNS, candidateName, isChecks, linkLabel, over, pictured, rows, steps, took, totals, withWait, type Step, type Tone } from "./path";
+import { COLUMNS, isChecks, linkLabel, over, pictured, rows, steps, took, totals, withWait, type Step, type Tone } from "./path";
 
 // The picture's measures, in pixels: a stage's column, the gap between two, and the strip a loop back is drawn in.
 const WIDE = 184;
@@ -94,7 +94,7 @@ function Words({ step, now, progress }: { step: Step; now: number; progress?: st
   return (
     <>
       {step.detail && <Text size="xs" c={step.tone === "bad" ? "red" : "dimmed"} lineClamp={2} style={{ overflowWrap: "anywhere" }}><Said raw={step.detail} inline /></Text>}
-      {step.candidate && <Text size="xs" c="dimmed" truncate>{candidateName(step.candidate)}</Text>}
+      {step.candidate && <Text size="xs" c="dimmed" truncate>{modelName(step.candidate)}</Text>}
       {numbers(step, now) && <Text size="xs" ff="monospace">{numbers(step, now)}</Text>}
       {progress !== undefined && <Text size="xs" data-testid="step-checks">{progress}</Text>}
       {step.notes.map((n, i) => (

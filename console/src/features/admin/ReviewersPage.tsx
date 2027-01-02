@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { Button, SegmentedControl, Table, Text, Tooltip } from "@mantine/core";
+import { Button, SegmentedControl, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { DataTable, Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { Refreshing } from "../../components/Refreshing";
-import { money, share } from "../../display";
-import { candidateName } from "../tasks/path";
+import { modelName, money, share } from "../../display";
 import type { ReviewerRow } from "./api";
 import { useData } from "../../data";
 import { useAccess } from "../../access";
@@ -23,6 +22,26 @@ const RANGES = [
   { value: "90", label: "90 days" },
 ];
 
+// The counts a reviewer's row holds.
+const COUNTS = ["rounds", "findings", "fixed", "not_fixed", "dismissed", "never_judged"] as const;
+
+// One row for each review model, by its name alone (display.ts modelName), in the order the service lists them. The
+// service keeps a row for each set of settings a model ran on, which only Configuration shows, so a model that ran on
+// two has its counts and its cost added up.
+export function byModel(rows: ReviewerRow[]): ReviewerRow[] {
+  const found = new Map<string, ReviewerRow>();
+  for (const row of rows) {
+    const name = modelName(row.reviewer);
+    const held = found.get(name);
+    if (!held) found.set(name, { ...row, reviewer: name });
+    else {
+      for (const count of COUNTS) held[count] += row[count];
+      held.cost_usd = String(Number(held.cost_usd) + Number(row.cost_usd));
+    }
+  }
+  return [...found.values()];
+}
+
 // The share of a reviewer's judged findings that were fixed: what its findings were worth.
 function fixedShare(row: ReviewerRow): string {
   const judged = row.fixed + row.not_fixed + row.dismissed;
@@ -33,7 +52,7 @@ export function ReviewersPage() {
   usePageTitle("Reviewer findings");
   const [days, setDays] = useState("30");
   const { data: found, error, refreshing } = useData(api.reviewers(Number(days)), { keep: true });
-  const rows = found?.reviewers ?? null;
+  const rows = found ? byModel(found.reviewers) : null;
   // The reviewers are set in the task policy: its link is for whoever changes that kind (a sysadmin).
   const setsReviewers = useAccess().changes("task_policy");
   return (
@@ -62,7 +81,7 @@ export function ReviewersPage() {
           {rows.map((row) => (
             <Table.Tr key={row.reviewer} data-testid="reviewer">
               <Table.Td>
-                <Tooltip label={row.reviewer}><Text size="sm">{candidateName(row.reviewer)}</Text></Tooltip>
+                <Text size="sm">{row.reviewer}</Text>
               </Table.Td>
               <Table.Td>{row.rounds}</Table.Td>
               <Table.Td>{row.findings}</Table.Td>

@@ -4834,7 +4834,9 @@ closes the task. Closing it without a merge cancels the task.
   as System health's issues do, since a log message can hold a token. If the policy can't be read, Muxxy uses
   the last value it read. If it never read one, redaction is on. Muxxy logs each credential's type, never its value.
   It doesn't redact personal data (`outbound/credentials.py`).
-- **Provenance:** posts, except titles, and code-host commits record where they came from. Run records use only
+- **Provenance:** posts, except titles, and code-host commits record where they came from. Each names the run's
+  model alone (`display.model_name`), as a pull request's description, a review and a file header do. The event
+  record keeps the model with its harness profile. Run records use only
   control-plane data (`run_service/provenance.py`, `run_service/run_provenance.py`). File headers, on Configuration's
   Advanced tab (`file_headers`), turns the header line on a run's new files on or off, and File header text
   (`file_header_text`) is its words, with `$run_id` and `$candidate`. Their defaults are `config/provenance.json`'s
@@ -7009,12 +7011,15 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   a change. The deployment's credentials are none to everyone: no answer holds one, and no configuration kind
   stores one. An area is none to a role when it shows other people, maps the deployment for an attacker, serves only
   another area the role can't read, asks for steps only a sysadmin can take, or sets a bar Muxxy measures the reader
-  against, as `trust` does. Each role reads every other area, since a setting that shapes someone's work explains what
-  they see. A Muxxy dev also reads Muxxy Health's problems, which may name other people, to steer the agents that fix them.
+  against, as `trust` does. The four kinds about harness profiles are none to a user, who meets a profile nowhere
+  else: every page names the model alone. Each role reads every other area, since a setting that shapes someone's work
+  explains what they see. A Muxxy dev also reads Muxxy Health's problems, which may name other people, to steer the
+  agents that fix them.
 
   | Area | `muxxy_dev` | `user` |
   |---|---|---|
-  | Configuration kinds: `ai_models` (and `/v1/config/ai-models`), `tiers`, `profiles`, `skills`, `repos`, `trackers`, `planning`, `task_policy`, `advanced`, each with its versions and notes | read | read |
+  | Configuration kinds: `repos`, `trackers`, `planning`, `task_policy`, `advanced`, each with its versions and notes | read | read |
+  | Configuration kinds about harness profiles: `ai_models` (and `/v1/config/ai-models`), `tiers`, `profiles`, `skills` | read | none |
   | `system_health` | read | none |
   | `trust`, `other_harnesses`, `machine_prices` | none | none |
   | Muxxy Health's problems (`/v1/sysadmin/health`, its Events part, assignee and preview) and `/v1/sysadmin/self-healing` | read | none |

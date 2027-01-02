@@ -751,7 +751,7 @@ KINDS: dict[str, Kind] = {
         "GitHub refused what the task's run asked of it.", "The Task Manager reads why and takes the next step."
     ),
     "run_config_error": Kind(
-        "The task's run could not start: its harness profile or model is not set up.",
+        "The task's run could not start: a setting is wrong.",
         "Once a sysadmin fixes the setting, retry the task.",
     ),
     "run_not_held": Kind(
@@ -1171,7 +1171,7 @@ STOPS: dict[str, Kind] = {
     "config": Kind(
         "The task's run could not start: a setting is wrong.",
         "Ask a sysadmin to fix the setting the error names, then retry the task.",
-        "A setting the run needs is wrong: a profile, a tier or the worker's environment. The details name it.",
+        "A setting the run needs is wrong. The details name it.",
     ),
     "not_held": Kind(
         "The task changes Muxxy's own repo, which only a Muxxy dev's goal may do.",

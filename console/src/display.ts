@@ -402,6 +402,11 @@ export function modelName(model: string): string {
   return pair.slice(pair.indexOf(":") + 1) || pair;
 }
 
+// Several models as a person reads them, in their order: each name once, since two harness profiles can run one model.
+export function modelNames(models: readonly string[]): string {
+  return [...new Set(models.map((model) => modelName(String(model))))].join(", ");
+}
+
 // What a model's price is written from, as the gateway's catalog lists the model (features/config/api.ts,
 // CatalogModel): the kinds of work it does and its prices for 1 million tokens.
 export interface PricedModel {
