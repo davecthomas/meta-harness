@@ -93,7 +93,7 @@ def test_a_saved_list_of_one_model_is_the_pick_and_any_other_reads_as_muxxys_cho
     found = overrides.picks(TIERS, {"models": {"standard": saved}})
 
     assert found == ({"standard": pick} if pick else {}), why
-    assert overrides.as_saved(TIERS, {"models": {"standard": saved}}) == ({"standard": [pick]} if pick else {})
+    assert overrides.as_saved(found) == ({"standard": [pick]} if pick else {})
 
 
 def test_a_pick_runs_first_on_its_tiers_profile_and_the_sysadmins_list_follows_with_no_model_twice():
@@ -186,6 +186,106 @@ def test_a_pick_is_looked_up_by_its_family_only_once_the_tiers_stop_naming_it(mo
         "standard": "claude:claude-opus-5-6"
     }
     assert asked[0] == "claude-opus-5-5", "the one rule for a family is the catalog's, asked by name"
+
+
+# The sysadmin's planning models, pull request reviewers and plan reviewers. One plan reviewer is a pull request's too.
+PLANNERS = {
+    "candidate": "harness:plan/claude:claude-opus-5-6",
+    "candidates": ["harness:plan/claude:claude-opus-5-6", "harness:plan/openai-responses:gpt-6-sol"],
+    "adversarial_review": {"reviewers": ["harness:read/openai-responses:gpt-6-sol", "harness:read/gemini:flash-4-1"]},
+}
+REVIEWERS = {
+    "review": {"reviewers": ["harness:read/claude:claude-sonnet-5-5", "harness:read/openai-responses:gpt-6-sol"]}
+}
+
+
+@pytest.mark.parametrize(
+    ("saved", "picked", "why"),
+    [
+        (
+            {"planning": ["openai-responses:gpt-6-sol"]},
+            {"planning": "openai-responses:gpt-6-sol"},
+            "as the menu saves it",
+        ),
+        ({"planning": ["claude:claude-opus-5-5"]}, {"planning": "claude:claude-opus-5-6"}, "the newest version listed"),
+        ({"reviews": ["claude:claude-sonnet-5-4"]}, {"reviews": "claude:claude-sonnet-5-5"}, "the same for reviews"),
+        ({"reviews": ["gemini:flash-4-1"]}, {"reviews": "gemini:flash-4-1"}, "a plan reviewer is a reviewer"),
+        ({"reviews": ["claude:claude-opus-5-5"]}, {}, "the reviewers name no version of it, though the planners do"),
+        ({"planning": ["claude:claude-sonnet-5-5"]}, {}, "the planners name no version of it, though the reviewers do"),
+        ({}, {}, "none saved"),
+    ],
+)
+def test_a_pick_for_planning_or_reviews_is_read_from_the_sysadmins_list_for_that_work(saved, picked, why):
+    assert overrides.job_picks(PLANNERS, REVIEWERS, {"job_models": saved}) == picked, why
+
+
+def test_a_tier_named_planning_and_the_planning_pick_are_kept_apart():
+    tiers = {"tiers": [{"name": "planning", "models": ["harness:lean/claude:claude-opus-5-6"]}]}
+
+    assert overrides.picks(tiers, {"job_models": {"planning": ["claude:claude-opus-5-6"]}}) == {}
+    assert overrides.job_picks(PLANNERS, REVIEWERS, {"models": {"planning": ["claude:claude-opus-5-6"]}}) == {}
+
+
+@pytest.mark.parametrize(
+    ("pick", "order", "why"),
+    [
+        ("gemini:c", ["harness:r/gemini:c", "harness:p/claude:a", "harness:p/claude:b"], "first, on its own profile"),
+        ("claude:a", ["harness:p/claude:a", "harness:p/claude:b", "harness:r/gemini:c"], "first already"),
+        (
+            "claude:gone",
+            ["harness:p/claude:a", "harness:p/claude:b", "harness:r/gemini:c"],
+            "the list does not name it",
+        ),
+        (None, ["harness:p/claude:a", "harness:p/claude:b", "harness:r/gemini:c"], "no pick"),
+    ],
+)
+def test_a_pick_goes_first_in_the_sysadmins_list_and_no_model_is_in_it_twice(pick, order, why):
+    assert overrides.pick_first(["harness:p/claude:a", "harness:p/claude:b", "harness:r/gemini:c"], pick) == order, why
+
+
+def test_settings_offers_for_planning_and_reviews_the_sysadmins_models_the_persons_keys_can_run():
+    planning_row, reviews_row = overrides.job_choices(PLANNERS, REVIEWERS, None)
+
+    assert planning_row == {
+        "job": "planning",
+        "name": "Planning",
+        "description": "Reads the goal and the code, and writes the plan's tasks",
+        "choice": "claude:claude-opus-5-6",
+        "models": ["claude:claude-opus-5-6", "openai-responses:gpt-6-sol"],
+    }
+    assert (reviews_row["job"], reviews_row["name"], reviews_row["choice"]) == (
+        "reviews",
+        "Reviews",
+        "claude:claude-sonnet-5-5",
+    )
+    assert reviews_row["models"] == ["claude:claude-sonnet-5-5", "openai-responses:gpt-6-sol", "gemini:flash-4-1"], (
+        "the pull request reviewers, then the plan reviewer not among them"
+    )
+    only_openai = overrides.job_choices(PLANNERS, REVIEWERS, ["openai"])
+    assert [(row["choice"], row["models"]) for row in only_openai] == [
+        ("openai-responses:gpt-6-sol", ["openai-responses:gpt-6-sol"])
+    ] * 2, "a model their keys cannot run is not offered, nor Muxxy's choice"
+    assert [(row["choice"], row["models"]) for row in overrides.job_choices(PLANNERS, REVIEWERS, ["typesafe"])] == [
+        (None, [])
+    ] * 2
+
+
+def test_a_pick_applies_to_the_owners_work_alone_and_only_while_their_keys_can_run_it(monkeypatch):
+    from meta_harness.planner import user_keys_api
+
+    documents = {"planning": PLANNERS, "task_policy": REVIEWERS}
+    monkeypatch.setattr(config_store, "current_document", documents.__getitem__)
+    saved = {"ana@example.com": {"job_models": {"planning": ["openai-responses:gpt-6-sol"]}}}
+    monkeypatch.setattr(overrides, "of", lambda user: saved.get(user, {}))
+    keys: dict[str, list[str] | None] = {"ana@example.com": None}
+    monkeypatch.setattr(user_keys_api, "providers_of", keys.__getitem__)
+
+    assert overrides.job_pick(overrides.PLANNING, "ana@example.com") == "openai-responses:gpt-6-sol"
+    assert overrides.job_pick(overrides.REVIEWS, "ana@example.com") is None, "she picked none for reviews"
+    assert overrides.job_pick(overrides.PLANNING, "bo@example.com") is None, "his work, not hers"
+    assert overrides.job_pick(overrides.PLANNING, "") is None, "the deployment's own work"
+    keys["ana@example.com"] = ["anthropic"]
+    assert overrides.job_pick(overrides.PLANNING, "ana@example.com") is None, "her keys cannot run it"
 
 
 def test_a_tier_saved_with_two_profiles_keeps_its_own_pairs_as_saved_after_the_pick():
@@ -450,6 +550,31 @@ def test_a_person_with_only_an_openai_key_sees_an_openai_model_as_muxxys_choice(
     # A page opened before the menus still reads the pairs.
     assert defaults["tiers"][0] == {"name": "standard", "models": TIERS["tiers"][0]["models"]}
     assert defaults["models"] == overrides.allowed_models(TIERS)
+
+
+@pytestmark_db
+def test_settings_serves_planning_and_reviews_and_saves_a_pick_for_each_as_it_is_read(console, monkeypatch):
+    from meta_harness.planner import user_keys_api
+
+    real = config_store.current_document
+    mine_too = {"planning": PLANNERS, "task_policy": REVIEWERS}
+    monkeypatch.setattr(config_store, "current_document", lambda kind: {**real(kind), **mine_too.get(kind, {})})
+    monkeypatch.setattr(user_keys_api, "providers_of", lambda email: ["openai"])
+    ana = f"ana-{uuid.uuid4().hex[:6]}@example.com"
+
+    served = console.get("/v1/me/defaults", headers=_as(ana)).json()["job_models"]
+
+    assert served == overrides.job_choices(PLANNERS, REVIEWERS, ["openai"]), "what her own keys can run"
+    mine = console.get("/v1/me/settings", headers=_as(ana)).json()
+    assert mine["overrides"]["job_models"] == {}, "Muxxy's choice for both"
+    mine["overrides"]["job_models"] = {"planning": ["claude:claude-opus-5-5"], "reviews": ["claude:retired"]}
+    saved = console.put("/v1/me/settings", json=mine, headers=_as(ana))
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["overrides"]["job_models"] == {"planning": ["claude:claude-opus-5-6"]}, (
+        "the newest version the planners name, and no pick for a model the reviewers do not name"
+    )
+    assert overrides.of(ana)["job_models"] == saved.json()["overrides"]["job_models"], "what her work reads"
+    assert console.get("/v1/me/settings", headers=_as(ana)).json()["overrides"] == saved.json()["overrides"]
 
 
 def test_a_repos_settings_are_the_owners_own_where_set_and_the_registrys_otherwise(monkeypatch):

@@ -2854,17 +2854,27 @@ def create_app(
         ),
     )
     def my_settings(who: str = Depends(operator)) -> dict:
-        """The signed-in user's own settings, or the defaults when they have saved none. Their coding models are
-        served as `overrides.picks` reads them, so the menus on Settings show the model that runs."""
+        """The signed-in user's own settings, or the defaults when they have saved none. Their picks of a model are
+        served as `overrides` reads them, so the menus on Settings show the model that runs."""
         with app.state.pool.connection() as conn:
             found = settings.read(conn, who).model_dump(mode="json")
         found["overrides"]["models"] = coding_models(found["overrides"]["models"])
+        found["overrides"]["job_models"] = job_models(found["overrides"]["job_models"])
         return found
 
     def coding_models(saved: dict[str, list[str]]) -> dict[str, list[str]]:
         """A user's coding models as they are saved and served: one model for each kind of task they picked one
         for, as `overrides.picks` reads what they saved. With none saved, the tiers are not read."""
-        return overrides.as_saved(config_store.current_document("tiers"), {"models": saved}) if saved else {}
+        if not saved:
+            return {}
+        return overrides.as_saved(overrides.picks(config_store.current_document("tiers"), {"models": saved}))
+
+    def job_models(saved: dict[Any, list[str]]) -> dict[Any, list[str]]:
+        """The same for the models a user picked for planning and for reviews (`overrides.job_picks`)."""
+        if not saved:
+            return {}
+        planning_document, policy = (config_store.current_document(kind) for kind in ("planning", "task_policy"))
+        return overrides.as_saved(overrides.job_picks(planning_document, policy, {"job_models": saved}))
 
     @app.put(
         "/v1/me/settings",
@@ -2878,10 +2888,11 @@ def create_app(
         body.planner.repos = await goal_repos(body.planner.repos, who, together=False)
         # A repo's settings are kept by its name in lower case, as the registry reads names.
         body.overrides.repos = {name.strip().lower(): value for name, value in body.overrides.repos.items()}
-        # Their coding models are saved as they are read: one model for a kind of task, which for a pick the tiers
-        # stopped naming is the newest version of it they do name, and nothing for a tier that is gone. So no pick
-        # can stop a save.
+        # Their picks of a model are saved as they are read: one model for each kind of work, which for a pick the
+        # sysadmin's lists stopped naming is the newest version of it they do name, and nothing for a tier that is
+        # gone. So no pick can stop a save.
         body.overrides.models = coding_models(body.overrides.models)
+        body.overrides.job_models = job_models(body.overrides.job_models)
         mine = body.overrides.model_dump(mode="json")
         defaults = sysadmin_defaults()
 
@@ -2918,13 +2929,15 @@ def create_app(
     def my_defaults(who: str = Depends(operator)) -> dict:
         """The sysadmin's defaults for what a user may override, for the Settings page to show beside each
         field: the planner's voice, the spend limit of a task of each size, the planning spend limits, and the
-        most one task may spend; the coding models this user may pick from, with Muxxy's choice for each kind of
-        task; and a new goal's default overage, which New goal starts from."""
+        most one task may spend; the models this user may pick from, with Muxxy's choice for each kind of task, for
+        planning and for reviews; and a new goal's default overage, which New goal starts from."""
         from meta_harness.planner import voice as planner_voice
 
         planning_document, ceiling = sysadmin_defaults()
         policy = config_store.current_document("task_policy")
         tiers_document = config_store.current_document("tiers")
+        # The providers this user's keys can run: what they may pick from.
+        providers = user_keys_api.providers_of(who)
         return {
             "voice": planner_voice.of(planning_document),
             # Task spend limit by size, which the Advanced settings hold.
@@ -2945,9 +2958,11 @@ def create_app(
             "budget_policy": config_store.budget_policy(fresh=True),
             # The levels of autonomy the sysadmin offers, least to most: the only ones a goal may take.
             "autonomy_modes": kinds.autonomy_modes(policy),
-            # What the Coding models menus on Settings show: each kind of task with its description and Muxxy's
-            # choice, and the models this user's keys can run.
-            "coding": overrides.coding(tiers_document, user_keys_api.providers_of(who)),
+            # What the menus under Models for your work on Settings show: each kind of task with its description and
+            # Muxxy's choice, and the models this user's keys can run. `job_models` is the same for planning and for
+            # reviews, a row each.
+            "coding": overrides.coding(tiers_document, providers),
+            "job_models": overrides.job_choices(planning_document, policy, providers),
             # Each kind of task with its harness pairs, and every pair: a Settings page opened before the menus
             # reads these two.
             "tiers": [

@@ -11,6 +11,9 @@ export interface UserSettings {
     // The model this user picked for a kind of task, by routing tier: a list of one, such as ["claude:claude-opus-5-6"].
     // A tier left out runs Muxxy's choice.
     models?: Record<string, string[]>;
+    // The same for planning and for reviews, by JobChoices' `job`. A service from before them answers without it, as
+    // during a deploy.
+    job_models?: Record<string, string[]>;
     // This user's own checks and deploy check for a repo, by its name in lower case. null: the registry's.
     repos?: Record<string, { default_checks: string[] | null; deploy_check: string | null }>;
   };
@@ -37,6 +40,17 @@ export interface CodingChoices {
   models: string[];
 }
 
+// Planning or reviews, as a person picks a model for it. job: what the pick is saved under. models: the sysadmin's
+// models for that work that the person's keys can run, in the order tried, which are the ones they may pick. choice:
+// Muxxy's choice, the first of them, or null when there is none.
+export interface JobChoices {
+  job: string;
+  name: string;
+  description: string;
+  choice: string | null;
+  models: string[];
+}
+
 // The sysadmin's defaults for what a user may override, from GET /v1/me/defaults.
 export interface SettingDefaults {
   voice: { tone: string; detail: string };
@@ -47,8 +61,11 @@ export interface SettingDefaults {
   default_overage_percent?: number;
   // The levels of autonomy the sysadmin offers, least to most.
   autonomy_modes?: ("ask" | "standard" | "full" | "yolo")[];
-  // What the Coding models menus show. A service from before the menus answers without it, as during a deploy.
+  // What the menus for each kind of task show under Models for your work. A service from before the menus answers
+  // without it, as during a deploy.
   coding?: CodingChoices;
+  // What the menus for planning and for reviews show there, a row each. A service from before them answers without it.
+  job_models?: JobChoices[];
   // The registry's checks and deploy check for each repo it lists, by name in lower case.
   repos?: Record<string, { default_checks: string[]; deploy_check: string }>;
 }

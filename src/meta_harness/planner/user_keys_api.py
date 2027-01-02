@@ -291,7 +291,9 @@ def register_routes(
         """Whose keys pay for a task's runs, for the run service as it asks the gateway for a run's grant:
         `{owner, profile_id}`. profile_id is the owner's model profile, registered with the gateway just now,
         or null when the deployment's keys pay (a task of no goal, an admin with no key of their own, or
-        users' keys turned off). 409 when the goal's owner has set no key, with what to do."""
+        users' keys turned off). A task of a goal also gets what the owner picked: `models`, for each kind of task,
+        and `reviews_pick`, the model that reviews their work first, or null. 409 when the goal's owner has set no
+        key, with what to do."""
         if owners.asking() is not None:
             raise inbound.NotAllowed("only Muxxy's own services may do this")
         if tasks is None or load is None:
@@ -310,8 +312,16 @@ def register_routes(
             raise errors.NotNow(
                 f"the goal's owner, {owner}, has set no model key, so the run cannot call a model. {ADD_A_KEY}"
             )
+        # For the run service's reviewers of a pull request (activities.review_policy).
+        reviews_pick = await asyncio.to_thread(overrides.job_pick, overrides.REVIEWS, owner)
         if found == DEPLOYMENT:
-            return {"owner": owner, "profile_id": None, "models": models, "providers": None}
+            return {
+                "owner": owner,
+                "profile_id": None,
+                "models": models,
+                "reviews_pick": reviews_pick,
+                "providers": None,
+            }
         try:
             await register(owner, transport)
         except ProfileError as err:
@@ -324,6 +334,7 @@ def register_routes(
             "owner": owner,
             "profile_id": user_keys.user_id(owner),
             "models": models,
+            "reviews_pick": reviews_pick,
             "providers": providers,
             "job_profiles": {job: found for job, found in jobs.items() if found},
         }

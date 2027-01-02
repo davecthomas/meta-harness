@@ -869,6 +869,12 @@ def overlay(kind: str, document: dict[str, Any], models: dict[str, Any]) -> dict
     return document
 
 
+def planners(planning_document: dict[str, Any]) -> list[str]:
+    """The harness pairs that plan a goal, in the order tried, from the planning configuration as a service reads it:
+    every one the models document lists (`overlay`), or the one candidate a deployment's file names."""
+    return [str(pair) for pair in planning_document.get("candidates") or [planning_document["candidate"]]]
+
+
 def call_models(job: str) -> list[str] | None:
     """A job's models where services read configuration from the database, in the order tried; None where
     they read files, or the document was saved before the job was added, and the caller keeps its file's model."""

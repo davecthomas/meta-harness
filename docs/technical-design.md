@@ -230,17 +230,19 @@ first versions.
   one map for one request. A swap that would add a warning saves nothing: the answer is the swapped draft and its
   state, for the page's review.
 - After a replacement is saved, in the same request (`planner/model_swaps.py`), each person's own pick of a replaced
-  model becomes the new one (`planner/settings.py` `move_picks`), and `user_settings_changed` names that person as
-  its owner so their open Settings page shows it. Each person with a goal underway that started a run on a replaced
-  model gets one `models_replaced` notice for the saved version, which names every replaced model their goals used.
-  The events say which goals started a run on which candidate (`events/store.py` `started_on`, from each run's
-  `run_provenance`), so a run still going counts. A run keeps the model it started on, and the next run takes the
-  new one.
-- A person's pick that the tiers stop naming with no replacement saved, as after an edit by hand or a return to an
-  earlier version, reads as the newest version of the same model that any tier names (`overrides.picks`, by
-  `catalog.family` on the same engine). With none it reads as Muxxy's choice. Settings shows and saves what is read.
+  model, for a kind of task, planning or reviews, becomes the new one (`planner/settings.py` `move_picks`), and
+  `user_settings_changed` names that person as its owner so their open Settings page shows it. Each person with a goal
+  underway that started a run on a replaced model gets one `models_replaced` notice for the saved version, which names
+  every replaced model their goals used. The events say which goals started a run on which candidate
+  (`events/store.py` `started_on`, from each run's `run_provenance`), so a run still going counts. A run keeps the
+  model it started on, and the next run takes the new one.
+- A person's pick that the sysadmin's lists stop naming with no replacement saved, as after an edit by hand or a
+  return to an earlier version, reads as the newest version of the same model that they name, by `catalog.family` on
+  the same engine. A pick for a kind of task is read from every tier's models (`overrides.picks`), and one for
+  planning or reviews from the models for that work (`overrides.job_picks`). With none it reads as Muxxy's choice.
+  Settings shows and saves what is read.
 - Under each menu, Settings names the models Muxxy tries after the pick, which are the sysadmin's list for that kind of
-  task. Any offered model may be picked. One the sysadmin lists only for easier kinds of task brings a warning there
+  work. Any offered model may be picked. One the sysadmin lists only for easier kinds of task brings a warning there
   (`overrides.coding`, `weaker`). The sysadmin's lists decide that, and Muxxy ranks no model itself.
 - Each save runs the startup checks of the service that reads it. A refusal lists every reason. Every candidate and
   reviewer pair needs an existing profile. A profile that is in use cannot be removed.
@@ -1784,7 +1786,8 @@ The document is the shared review run's second subject (`document_review.Documen
   (`Document.may_review`). The review's row records where Muxxy read the version and who asked in the insert that
   starts it (`Document.extra`). Review again while a review runs says so (`said.DOCUMENT_REVIEW_RUNNING`).
 - **Reviewers and limits.** The reviewers are the task policy's pull request reviewers, in order
-  (`review_run.policy_reviewers`), as a plan review falls back to. Each review may spend what a plan review may.
+  (`review_run.policy_reviewers`), as a plan review falls back to. The goal's owner's pick for reviews goes first
+  ([Users](#users)). Each review may spend what a plan review may.
   Reviews Muxxy starts by itself stop at Document reviews Muxxy starts itself, on Configuration's Advanced tab
   (`document_review_rounds`). Its default is the spec type's round limit (`config/goal_types.json`,
   `spec.round_limit`, else 2, checked at startup with `fallback.py`). A person's Review again starts the count again.
@@ -2605,7 +2608,9 @@ skill is locked. Planning counts a review the planner starts against what it may
 ref and started event (`planning_spend.REVIEWS`).
 
 - The reviewers are every configured candidate from a different model family than the planner, pinned in order, so
-  the run moves to the next when one cannot go on. The review records the first. With none, there is no review.
+  the run moves to the next when one cannot go on. The planner is the first model the goal's planning task is pinned
+  to. The owner's pick for reviews goes first when it is among the reviewers ([Users](#users)). The review records the
+  first. With none, there is no review.
   Its instructions are the shipped, locked skill `adversarial-plan-review`, never a saved copy.
 - The planner revises the plan for blocking findings, then the reviewer looks again. Plan reviews Muxxy starts itself
   (`plan_review_rounds`, Advanced) caps automatic reviews, at two by default. An operator's edit restarts that count.
@@ -4532,8 +4537,9 @@ send-backs](#restarts-and-send-backs)).
 - **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
   failed or what a review found. A sent-back task's "open again" status says when a stronger model makes its fixes,
   or when the model that wrote it keeps making them.
-- **Reviewers:** they're tried in order, leaving out any missing profile and the model of every run that committed
-  to the branch since its last start, on any provider: the author's, and a stronger model's fix after `fix_again`.
+- **Reviewers:** they're tried in order, the goal's owner's pick first ([Users](#users)). The loop leaves out any
+  missing profile and the model of every run that committed to the branch since its last start, on any provider: the
+  author's, and a stronger model's fix after `fix_again`.
   When that leaves no reviewer, a fix's author may review; the first author never does. They
   have no edit tools. If no code-host check passed, they run the acceptance checks. The loop's own fix author counts
   from the loop's start, since the loop reads its reviewers once. `RunTask._review_policy` is the one call of
@@ -7087,6 +7093,19 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   The moves a goal's row serves leave out each one that puts it back to work (Start, Resume, Reopen, Raise budget,
   Build, Improve, Plan, Plan and build) while `muxxy_devs.may_work` says no. Cancel, Delete and the rest stay. A list
   of goals reads the answer once for all of them (`muxxy_devs.may_work_each`, `goal_moves.give`).
+- **Models for your work:** on Settings a person picks the model Muxxy tries first for easy, standard and complex
+  tasks, for planning and for reviews. A pick applies to the goals they own, and the sysadmin's list follows it
+  (`overrides.py`). Work of the deployment's own uses the sysadmin's list.
+  - `overrides.models` holds the picks by kind of task, by the tier's name. `overrides.job_models` holds the other
+    two, as `planning` and `reviews`, since a sysadmin may give a tier any name.
+  - Planning offers the models of Plan a goal. Reviews offers those of Review a pull request, then any other of Review
+    a plan. Both leave out a model the person's keys can't run (`overrides.job_choices`).
+  - `overrides.pick_first` moves the pick to the front of the sysadmin's list. It sets the order of a planning task's
+    pins (`planning.planners`), a plan or document review's pins (`review_run._decide`) and a pull request's reviewers
+    (`review_policy`). The run service gets the reviews pick in the planner's answer about who pays (`GET /v1/payer`,
+    `reviews_pick`).
+  - The rules on who may review stay. A pull request skips the pick when that model wrote the change, and a plan skips
+    it when it is from the planner's model family.
 - **Sessions:** cookies are `HttpOnly`, `Secure` and `SameSite=Strict`. Changes must come from `MH_CONSOLE_ORIGIN`.
 - **Paths:** the edge refuses paths that could get past role checks, event writes and service-only task calls
   (`edge/app.py`). Only the edge stops users from submitting tasks. Keep its page policy, which blocks inline scripts

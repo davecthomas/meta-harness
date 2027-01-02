@@ -24,8 +24,8 @@ from typing import Any, Protocol
 
 from meta_harness import shown
 from meta_harness import outbound
-from meta_harness import db, goal_repos, issue_text, overrides, prompts
-from meta_harness.config import kinds as config_kinds
+from meta_harness import db, goal_repos, issue_text, overrides, owners, prompts
+from meta_harness.config import ai_models, kinds as config_kinds
 from meta_harness.config import store as config_store
 from meta_harness.health import dispatch as health_dispatch, store as health_store
 from meta_harness.planner import left_out, person_steps, self_healing, voice
@@ -177,6 +177,14 @@ def settings() -> dict[str, Any]:
     planning section of config/planner.json."""
     # Read for the user the work is for: their own voice and planning limits, where they set any.
     return overrides.planning(config_store.current_document("planning"))
+
+
+def planners(goal: dict, config: dict[str, Any]) -> list[str]:
+    """The harness pairs the goal's planning task is pinned to, in the order tried: the sysadmin's planning models (AI
+    models, Plan a goal), with the one the goal's owner picked for planning first."""
+    return overrides.pick_first(
+        ai_models.planners(config), overrides.job_pick(overrides.PLANNING, owners.owner_of(goal))
+    )
 
 
 def tracks_new_tasks() -> bool:
@@ -581,9 +589,8 @@ async def start(
             ),
             acceptance_checks=[],
             goal_id=goal["id"],
-            # Every planning model in order (AI models, Plan a goal): the next is tried when a run on the
-            # one before cannot go on.
-            pin=",".join(config.get("candidates") or [config["candidate"]]),
+            # Every planning model in order: the next is tried when a run on the one before cannot go on.
+            pin=",".join(await asyncio.to_thread(planners, goal, config)),
             max_usd=str(config["max_usd"]),
         )
         if repairs is not None:

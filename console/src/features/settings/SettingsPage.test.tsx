@@ -135,7 +135,7 @@ test("a user sets their own planner tone and a task's spend limit, and the sysad
   // The section holds the planner's voice and the spend limits: models have their own, and the two planning numbers
   // only a sysadmin sets are on Advanced.
   expect(section.textContent).toContain("Planner and spend limits");
-  expect(section.textContent).not.toContain("Coding models");
+  expect(section.textContent).not.toContain("Models for your work");
   expect(section.textContent).not.toContain("Most tasks from one issue");
   expect(section.textContent).not.toContain("Most new tasks in one plan");
 
@@ -327,10 +327,11 @@ const listed = (name: string, input: string, output: string) => ({ name, kinds: 
 // The gateway's catalog prices three of the four models.
 const CATALOG = { models: [listed("claude:opus", "4", "20"), listed("claude:sonnet", "2", "10"), listed("openai-responses:luna", "0.20", "1.20")] };
 
-// Settings for a person with these saved picks, against a service that answers with these coding choices.
-function codingModels(models: Record<string, string[]> | undefined, coding: unknown = CODING) {
+// Settings for a person with these saved picks, against a service that answers with these coding choices and these rows
+// for planning and reviews. more: what else the person's overrides hold.
+function codingModels(models: Record<string, string[]> | undefined, coding: unknown = CODING, jobs?: unknown, more: object = {}) {
   const put: any[] = [];
-  let stored: any = { ...SAVED, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null }, ...(models ? { models } : {}), repos: {} } };
+  let stored: any = { ...SAVED, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null }, ...(models ? { models } : {}), ...more, repos: {} } };
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (url === "/v1/me/settings" && init?.method === "PUT") {
       put.push(JSON.parse(String(init.body)));
@@ -339,7 +340,7 @@ function codingModels(models: Record<string, string[]> | undefined, coding: unkn
     }
     if (url === "/v1/me/settings") return respond(stored);
     if (url === "/v1/repos") return respond({ repos: [] });
-    if (url === "/v1/me/defaults") return respond({ voice: {}, budgets: {}, planning: {}, ...(coding ? { coding } : {}) });
+    if (url === "/v1/me/defaults") return respond({ voice: {}, budgets: {}, planning: {}, ...(coding ? { coding } : {}), ...(jobs ? { job_models: jobs } : {}) });
     if (url === "/v1/config/catalog") return respond(CATALOG);
     return respond({});
   });
@@ -353,7 +354,7 @@ const menu = (name: string) => screen.findByRole("button", { name });
 const list = async (tasks: string) => within(await screen.findByRole("listbox", { name: tasks }));
 const option = async (tasks: string, name: RegExp) => (await list(tasks)).getByRole("option", { name });
 
-test("Coding models is first on Settings, with a menu on Muxxy's choice for each kind of task", async () => {
+test("Models for your work is first on Settings, with a menu on Muxxy's choice for each kind of task", async () => {
   codingModels(undefined);
 
   const easy = await menu("Easy tasks: Muxxy's choice");
@@ -362,7 +363,7 @@ test("Coding models is first on Settings, with a menu on Muxxy's choice for each
   expect((await menu("Complex tasks: Muxxy's choice")).textContent).toBe("Muxxy's choiceopus, $4.00 in, $20.00 out");
 
   const section = screen.getByTestId("coding-models");
-  expect(document.body.querySelector("h2")?.textContent).toBe("Coding models");
+  expect(document.body.querySelector("h2")?.textContent).toBe("Models for your work");
   expect(section.textContent).toContain("Muxxy's choice is selected by default. You can change it based on what the sysadmin has made available.");
   expect(section.textContent).toContain("Easy tasksConfig, copy, a one-file edit");
   expect(section.textContent).toContain("Prices are per 1 million tokens.");
@@ -431,7 +432,7 @@ test("a service from before the order shows the menus with no line and no warnin
   expect(section.textContent).not.toMatch(/If it's unavailable|The sysadmin chose/);
 });
 
-test("a regular user's Settings shows its Coding models menus, and reads none of the pages closed to them", async () => {
+test("a regular user's Settings shows its menus under Models for your work, and reads none of the pages closed to them", async () => {
   // The four kinds about harness profiles are none to a user (access_levels.py): the service answers 403 for each.
   const CLOSED = /^\/v1\/config\/(ai_models|ai-models|tiers|profiles|skills)\b/;
   const asked: string[] = [];
@@ -512,6 +513,44 @@ test("a service from before the menus answers with no coding choices, and the se
 
   const section = await screen.findByTestId("coding-models");
   await screen.findByText("Appearance and notifications");
-  expect(section.textContent).toBe("Coding modelsMuxxy's choice is selected by default. You can change it based on what the sysadmin has made available.");
+  expect(section.textContent).toBe("Models for your workMuxxy's choice is selected by default. You can change it based on what the sysadmin has made available.");
   expect(section.querySelector("button")).toBeNull();
+});
+
+// What GET /v1/me/defaults says of planning and reviews: a row each, with the models the person may pick.
+const JOBS = [
+  { job: "planning", name: "Planning", description: "Writes the plan's tasks", choice: "claude:opus", models: ["claude:opus", "openai-responses:luna"] },
+  { job: "reviews", name: "Reviews", description: "Checks plans and changes", choice: "openai-responses:luna", models: ["openai-responses:luna", "claude:sonnet", "claude:opus"] },
+];
+
+test("Planning and Reviews follow the kinds of task, each with its own models and the order they are tried in", async () => {
+  codingModels(undefined, CODING, JOBS);
+
+  await menu("Planning: Muxxy's choice");
+  const section = screen.getByTestId("coding-models");
+  expect(within(section).getAllByRole("button").map((each) => each.getAttribute("aria-label") ?? "").map((label) => label.split(":")[0])).toEqual(["Easy tasks", "Standard tasks", "Complex tasks", "Planning", "Reviews"]);
+  expect(section.textContent).toContain("PlanningWrites the plan's tasks");
+  expect(section.textContent?.match(NEXT)?.slice(1)).toEqual(["If it's unavailable, Muxxy tries luna.", "If it's unavailable, Muxxy tries sonnet, then opus."]);
+
+  fireEvent.click(await menu("Planning: Muxxy's choice"));
+  // Only the sysadmin's planning models, though the kinds of task offer more.
+  await waitFor(async () => expect((await list("Planning")).getAllByRole("option").map((each) => each.textContent)).toEqual(["Muxxy's choiceopus", "luna$0.20 in, $1.20 out", "opus$4.00 in, $20.00 out"]));
+});
+
+test("a pick for planning or reviews is saved beside the kinds of task, and the line under the menu follows it", async () => {
+  const put = codingModels({ easy: ["openai-responses:luna"] }, CODING, JOBS, { job_models: { planning: ["openai-responses:luna"] } });
+
+  fireEvent.click(await menu("Reviews: Muxxy's choice"));
+  fireEvent.click(await option("Reviews", /^sonnet/));
+  await waitFor(() => expect(put).toHaveLength(1));
+  expect(put[0].overrides).toMatchObject({ models: { easy: ["openai-responses:luna"] }, job_models: { planning: ["openai-responses:luna"], reviews: ["claude:sonnet"] } });
+  await menu("Reviews: sonnet");
+  const section = screen.getByTestId("coding-models");
+  expect(section.textContent).toContain("If it's unavailable, Muxxy tries luna, then opus.");
+  expect(section.textContent).not.toContain("The sysadmin chose");
+
+  fireEvent.click(await menu("Planning: luna"));
+  fireEvent.click(await option("Planning", /^Muxxy's choice/));
+  await waitFor(() => expect(put).toHaveLength(2));
+  expect(put[1].overrides.job_models).toEqual({ reviews: ["claude:sonnet"] });
 });

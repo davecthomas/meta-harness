@@ -5,7 +5,8 @@ document_flow.py's; what the stage asks, says and shows is stages.Review's.
 A gap in a document becomes a gap in every task planned from it. So a spec goal's first stage is review
 (goal_types.REVIEW), under the status `reviewing`. Its reviewer is the task policy's pull request reviewers, in
 order (review_run.policy_reviewers), the list a plan review falls back to; a document review has no model setting of
-its own. Its instructions are the locked skill `document-review`, put in its prompt.
+its own. The model the goal's owner picked for reviews goes first, as for a plan (review_run.py). Its instructions are
+the locked skill `document-review`, put in its prompt.
 
 The document is an item with versions: its version is its text's hash and nothing else (document_lives.version).
 Before each review Muxxy reads the document where it lives and saves that text as the goal's specification
@@ -197,7 +198,7 @@ class Document:
     def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any] | None) -> bool:
         return owed(goal, item, found)
 
-    def reviewers(self, config: dict[str, Any]) -> list[str]:
+    def reviewers(self, goal: dict, config: dict[str, Any]) -> list[str]:
         """The task policy's pull request reviewers, in order: a document review has no model setting of its own."""
         return review_run.policy_reviewers()
 

@@ -15,7 +15,8 @@ import uuid
 
 import pytest
 
-from meta_harness import ai, db, outbound, said, skill_chain
+from meta_harness import ai, db, outbound, overrides, owners, said, skill_chain
+from meta_harness.config import store as config_store
 from meta_harness.events import store as event_store
 from meta_harness.events import types as event_types
 from meta_harness.outbound import credentials
@@ -59,7 +60,7 @@ class Notes:
     def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any] | None) -> bool:
         return len(found) < 2
 
-    def reviewers(self, config: dict[str, Any]) -> list[str]:
+    def reviewers(self, goal: dict, config: dict[str, Any]) -> list[str]:
         return self.named
 
     def reads(self, goal: dict) -> Any:
@@ -292,6 +293,22 @@ def test_a_version_gets_one_read_only_task_that_pins_its_reviewers_in_order(run)
     )
     assert run.last()["actor"] == "planner"
     assert run.start(1) is None, "reviewed once"
+
+
+def test_the_model_the_goals_owner_picked_for_reviews_goes_first_and_nobody_elses_does(run, monkeypatch):
+    owner = owners.owner_of(run.goal)
+    saved = {owner: {"job_models": {"reviews": [SECOND.partition("/")[2]]}}}
+    monkeypatch.setattr(overrides, "of", lambda user: saved.get(user, {}))
+    policy = {"review": {"reviewers": [FIRST, SECOND]}}
+    real = config_store.current_document
+    monkeypatch.setattr(config_store, "current_document", lambda kind: policy if kind == "task_policy" else real(kind))
+
+    assert run.start(1)["pin"] == f"{SECOND},{FIRST}"
+
+    [row] = run.rows()
+    assert row["reviewer"] == SECOND, "the review records the one that runs first"
+    run.goal = {**run.goal, "owner": "bo@example.com"}
+    assert run.start(2)["pin"] == f"{FIRST},{SECOND}", "a goal of somebody else's keeps the sysadmin's order"
 
 
 def test_the_subject_decides_whether_a_version_may_be_reviewed_and_is_owed_one(run):

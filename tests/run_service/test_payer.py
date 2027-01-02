@@ -94,7 +94,9 @@ def test_a_run_uses_only_models_of_a_provider_its_owner_has_a_key_for():
         routing.with_a_key([one("claude")], ["openai"], "complex")
     assert "no model for a complex task can run with the goal's owner's keys" in str(none.value)
     assert "Add one in Settings, under Model keys" in str(none.value), "it says what to do"
-    assert str(none.value).endswith("or pick a model for complex tasks under Coding models"), "where Settings has it"
+    assert str(none.value).endswith("or pick a model for complex tasks under Models for your work"), (
+        "where Settings has it"
+    )
 
 
 def test_a_pinned_pair_runs_only_with_a_key_for_its_own_provider(monkeypatch):

@@ -238,7 +238,7 @@ def with_a_key(candidates: list[Candidate], providers: list[str] | None, tier: s
             raise ValueError(
                 f"no model for a {tier} task can run with the goal's owner's keys: its models need a key for "
                 f"{' or '.join(needed)}. Add one in Settings, under Model keys, or pick a model for {tier} tasks "
-                "under Coding models"
+                "under Models for your work"
             )
         raise ValueError(
             "no model for this task can run with the goal's owner's keys. Its models need a key for "

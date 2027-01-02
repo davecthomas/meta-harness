@@ -105,6 +105,7 @@ from meta_harness import remote
 from meta_harness import work
 from meta_harness import clients
 from meta_harness import issue_text
+from meta_harness import overrides
 from meta_harness.run_service.shared import (
     DOCUMENT_REVIEW_TITLE,
     DeliverRequest,
@@ -1615,9 +1616,10 @@ async def _payer(task_id: str) -> str | None:
 
 
 async def _who_pays(task_id: str) -> dict | None:
-    """What the planner answers about who a task's runs are for: `{owner, profile_id, models, providers}`. None
-    when nobody is asked: users' keys are turned off, the task is of no goal, or no planner key is set, as in a
-    run service on its own. The deployment's keys and tiers then apply (docs/technical-design.md, "Users")."""
+    """What the planner answers about who a task's runs are for: `{owner, profile_id, models, reviews_pick,
+    providers}`. None when nobody is asked: users' keys are turned off, the task is of no goal, or no planner key is
+    set, as in a run service on its own. The deployment's keys and tiers then apply (docs/technical-design.md,
+    "Users")."""
     from meta_harness import user_keys
 
     if not user_keys.enabled() or not task_id or not clients.has_key():
@@ -3367,20 +3369,24 @@ def _committers(task_id: str) -> set[str]:
 async def review_policy(author_model: str, fixer_model: str = "") -> ReviewPolicy:
     """The task policy's reviewer pairs, resolved against the active harness profiles, without any pair
     whose model wrote the pull request, so a different model always reviews. When the goal's owner pays with
-    their own keys, a pair whose provider they have no key for is left out too: its run could not start.
+    their own keys, a pair whose provider they have no key for is left out too: its run could not start. The model the
+    goal's owner picked for reviews goes first, then the policy's order.
     fixer_model: the model that makes the review loop's fix runs, when it is not the one that wrote the pull
     request (a stronger model's, after fix_again). Its fixes land during the loop, after the reviewers are read."""
     policy = routing.task_policy()["review"]
     # The workflow's id is its task's, as goal_parallel_budget reads it.
     task_id = activity.info().workflow_id or ""
-    providers = (await _who_pays(task_id) or {}).get("providers")
+    owner = await _who_pays(task_id) or {}
+    providers = owner.get("providers")
+    # A planner from before the pick answers without it, as during a deploy: the policy's order then stands.
+    pairs = overrides.pick_first(policy["reviewers"], owner.get("reviews_pick"))
     # Every model that committed to the task's branch wrote part of what is reviewed, and so does the loop's own fix
     # author: after fix_again, that is more than the first author.
     author = author_model.partition(":")[2]
     fixer = fixer_model.partition(":")[2]
     authors = {author, *([fixer] if fixer else []), *await asyncio.to_thread(_committers, task_id)}
     reviewers, unresolved, by_others = [], [], []
-    for pair in policy["reviewers"]:
+    for pair in pairs:
         try:
             candidate = routing.pinned(routing.replace_engine(pair))
         except routing.CandidateError as err:

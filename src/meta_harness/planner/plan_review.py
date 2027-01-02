@@ -312,9 +312,10 @@ class Plan:
     def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any] | None) -> bool:
         return owed(goal, item, found, config)
 
-    def reviewers(self, config: dict[str, Any]) -> list[str]:
-        """Every reviewer whose model family is not the planner's, in list order (pick)."""
-        return pick(str(config["candidate"]), reviewers())
+    def reviewers(self, goal: dict, config: dict[str, Any]) -> list[str]:
+        """Every reviewer whose model family is not the planner's, in list order (pick). The planner is the first
+        model the goal's planning task is pinned to, which its owner may have picked (planning.planners)."""
+        return pick(planning.planners(goal, config)[0], reviewers())
 
     def reads(self, goal: dict) -> Any:
         """The goal's specification, which the prompt shows."""

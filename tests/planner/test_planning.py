@@ -15,7 +15,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import call_provenance, db, outbound, remote
+from meta_harness import call_provenance, db, outbound, overrides, remote
+from meta_harness.config import store as config_store
 from meta_harness.trackers import TrackerError
 from meta_harness.trackers.base import NO_STATUS, Pickup, Ready
 from meta_harness.planner import issue_builder, split_issue, yolo
@@ -132,6 +133,30 @@ def test_a_feature_goal_starts_in_planning_with_its_own_label_and_one_planning_t
     shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
     assert shown["plan"] is None and shown["planning_task_id"] == task["id"]
     assert "plan_requested" in events.types()
+
+
+def test_the_model_a_goals_owner_picked_for_planning_is_its_planning_tasks_first_pin_and_nobody_elses(
+    world, monkeypatch
+):
+    client, _, _, tasks = world
+    first, second = "harness:pi-plan/claude:claude-opus-5-5", "harness:pi-plan/openai-responses:gpt-6-sol"
+    real = config_store.current_document
+    listed = {**real("planning"), "candidate": first, "candidates": [first, second]}
+    monkeypatch.setattr(config_store, "current_document", lambda kind: listed if kind == "planning" else real(kind))
+    hers = {"job_models": {"planning": ["openai-responses:gpt-6-sol"]}}
+    saved: dict[str, dict] = {}
+    monkeypatch.setattr(overrides, "of", lambda user: saved.get(user, {}))
+
+    def pin() -> str:
+        goal = _feature(client)
+        assert goal["owner"] == "dave"
+        return next(t["pin"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"])
+
+    saved["dave"] = hers
+    assert pin() == f"{second},{first}"
+    saved.clear()
+    saved["ana@example.com"] = hers
+    assert pin() == f"{first},{second}", "another person's pick leaves his goal on the sysadmin's order"
 
 
 def test_the_planning_tasks_drafts_become_plan_version_1(world):

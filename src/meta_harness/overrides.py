@@ -7,6 +7,8 @@ The sysadmin sets a default, and each user may override it for their own work:
 - the model that runs each kind of task first (a routing tier's first candidate), picked from the models the
   sysadmin's tiers already name. The sysadmin's list for the tier follows it, so a pick never leaves a task with
   nothing to run;
+- the model that plans their goals first, and the one that reviews their plans, documents and pull requests first
+  (`job_models`), each picked from the sysadmin's list for that work, which follows it;
 - a repo's own settings: the checks to run and the check that says a change is deployed (planner/repos.py).
 
 A user's overrides are part of their settings (`planner.user_settings`, under `overrides`). The work a setting
@@ -23,7 +25,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -34,6 +36,17 @@ from meta_harness.planner import settings
 SIZES = ("small", "medium", "large")
 REPO_NAME = re.compile(r"^[\w.-]+/[\w.-]+$")
 MAX_CHECK_CHARS = 300
+# The work besides coding that a person picks a model for. Each is a key of `job_models` in their overrides, beside
+# the picks by tier in `models`: a sysadmin may give a tier any name, so the two are kept apart.
+PLANNING, REVIEWS = "planning", "reviews"
+# Each one's name and what its model does, as Settings shows them.
+JOBS = {
+    PLANNING: ("Planning", ai_models.BY_KEY["plan"].does),
+    REVIEWS: (
+        "Reviews",
+        "Checks your plans, documents and pull requests. Muxxy skips the model that wrote the change",
+    ),
+}
 # How long a user's overrides are remembered, so a burst of reads does not ask the database for each.
 HELD_SECONDS = 15.0
 _held: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -128,19 +141,30 @@ def allowed_models(tiers_document: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(m for models in tier_models(tiers_document).values() for m in models))
 
 
+def _models(pairs: Iterable[str]) -> list[str]:
+    """The models of harness pairs as <engine>:<model>, in order, each once: a model as a person picks it, with no
+    harness profile."""
+    return list(dict.fromkeys(model for model in (ai_models.split(pair)[1] for pair in pairs) if model))
+
+
 def models_by_tier(tiers_document: dict[str, Any]) -> dict[str, list[str]]:
-    """Each routing tier's models as <engine>:<model>, in the order tried, each once, by the tier's name: a model as
-    a person picks it, with no harness profile."""
-    return {
-        name: list(dict.fromkeys(model for model in (ai_models.split(pair)[1] for pair in pairs) if model))
-        for name, pairs in tier_models(tiers_document).items()
-    }
+    """Each routing tier's models as <engine>:<model>, in the order tried, each once, by the tier's name."""
+    return {name: _models(pairs) for name, pairs in tier_models(tiers_document).items()}
+
+
+def models_by_job(planning_document: dict[str, Any], task_policy: dict[str, Any]) -> dict[str, list[str]]:
+    """The sysadmin's models for planning and for reviews as <engine>:<model>, in the order tried, each once. Reviews
+    are of plans, documents and pull requests, so theirs are the pull request reviewers, which review documents too,
+    then any plan reviewer not among them."""
+    reviewers = (task_policy.get("review") or {}).get("reviewers") or []
+    plan_reviewers = (planning_document.get("adversarial_review") or {}).get("reviewers") or []
+    return {PLANNING: _models(ai_models.planners(planning_document)), REVIEWS: _models([*reviewers, *plan_reviewers])}
 
 
 def _newest_named(model: str, named: Iterable[str]) -> str | None:
-    """The newest version of this model that the tiers name: one on the same engine, so of the same provider, whose
-    name is the same once the version is taken out (catalog.family). None when they name no version of it, and for
-    a name that gives no version to order by. It reads names alone, never the gateway's list."""
+    """The newest version of this model that the sysadmin's lists name: one on the same engine, so of the same
+    provider, whose name is the same once the version is taken out (catalog.family). None when they name no version of
+    it, and for a name that gives no version to order by. It reads names alone, never the gateway's list."""
     engine, _, name = model.partition(":")
     family = catalog.family(name)
     if family is None:
@@ -154,42 +178,78 @@ def _newest_named(model: str, named: Iterable[str]) -> str | None:
     return versions[max(versions)] if versions else None
 
 
-def picks(tiers_document: dict[str, Any], mine: dict[str, Any] | None = None) -> dict[str, str]:
-    """The model this user picked for each kind of task, as <engine>:<model>, by the tier's name: the one place a
-    saved pick is read. A tier with no pick is left out, and Muxxy's choice runs it.
+def _pick(chosen: list[str] | None, named: Collection[str]) -> str | None:
+    """The model a saved pick means, as <engine>:<model>, from the models the sysadmin's lists name: the one place a
+    saved pick is read. None when it is no pick, and Muxxy's choice runs.
 
     A pick is saved as a list of one model. A list of one harness pair, as the checkboxes before the menus saved it,
     is that pair's model. A longer list is no pick: those checkboxes started with the sysadmin's models ticked, so
     its first model may not be one the person chose.
 
-    A pick the tiers no longer name reads as the newest version of the same model that any tier does name
-    (`_newest_named`): a sysadmin edited a tier by hand, or went back to an earlier version, and saved no
-    replacement that would have moved the pick. With no version of it in the tiers it is no pick, and neither is
-    one for a tier that is gone."""
+    A pick the lists no longer name reads as the newest version of the same model that they do name
+    (`_newest_named`): a sysadmin edited a list by hand, or went back to an earlier version, and saved no
+    replacement that would have moved the pick. With no version of it there it is no pick."""
+    if not chosen or len(chosen) != 1:
+        return None
+    value = str(chosen[0])
+    model = value if value in named else ai_models.split(value)[1]
+    # Only a pick the lists stopped naming is looked up by its family, so a route reads names it already holds.
+    return model if model in named else _newest_named(model, named)
+
+
+def picks(tiers_document: dict[str, Any], mine: dict[str, Any] | None = None) -> dict[str, str]:
+    """The model this user picked for each kind of task, as <engine>:<model>, by the tier's name (`_pick`), from the
+    models any tier names. A tier with no pick is left out, and so is a pick for a tier that is gone."""
     found = current() if mine is None else mine
     saved = (found or {}).get("models") or {}
     if not saved:
         return {}
     by_tier = models_by_tier(tiers_document)
     named = dict.fromkeys(model for models in by_tier.values() for model in models)
-    picked: dict[str, str] = {}
-    for tier in by_tier:
-        chosen = saved.get(tier) or []
-        if len(chosen) != 1:
-            continue
-        value = str(chosen[0])
-        model = value if value in named else ai_models.split(value)[1]
-        # Only a pick the tiers stopped naming is looked up by its family, so a route reads names it already holds.
-        pick = model if model in named else _newest_named(model, named)
-        if pick:
-            picked[tier] = pick
-    return picked
+    return {tier: pick for tier in by_tier if (pick := _pick(saved.get(tier), named))}
 
 
-def as_saved(tiers_document: dict[str, Any], mine: dict[str, Any]) -> dict[str, list[str]]:
-    """A user's picks in the form they are saved in and served to Settings: a list of one <engine>:<model> for each
-    tier they picked a model for. So what is saved is what the menus show, whichever form it was saved in."""
-    return {tier: [model] for tier, model in picks(tiers_document, mine).items()}
+def job_picks(planning_document: dict[str, Any], task_policy: dict[str, Any], mine: dict[str, Any]) -> dict[str, str]:
+    """The model this user picked for planning and for reviews, as <engine>:<model>, by PLANNING and REVIEWS
+    (`_pick`), each from the sysadmin's list for that work. One with no pick is left out."""
+    saved = mine.get("job_models") or {}
+    if not saved:
+        return {}
+    by_job = models_by_job(planning_document, task_policy)
+    return {job: pick for job, named in by_job.items() if (pick := _pick(saved.get(job), named))}
+
+
+def as_saved(picked: dict[str, str]) -> dict[str, list[str]]:
+    """A user's picks (`picks`, `job_picks`) in the form they are saved in and served to Settings: a list of one
+    <engine>:<model> for each. So what is saved is what the menus show, whichever form it was saved in."""
+    return {name: [model] for name, model in picked.items()}
+
+
+def _can_run(models: list[str], providers: list[str] | None) -> list[str]:
+    """The models a person's keys can run, in order. providers: the ones they have a key for. None when the
+    deployment's keys pay, and every model is."""
+    return models if providers is None else ai_models.for_providers(models, providers)
+
+
+def job_pick(job: str, owner: str) -> str | None:
+    """The model a goal's owner picked for planning or for reviews (PLANNING, REVIEWS), as <engine>:<model>, for work
+    on a goal of theirs. None when they picked none, their keys cannot run it, or the work is the deployment's own."""
+    from meta_harness.config import store
+    from meta_harness.planner import user_keys_api
+
+    mine = of(owner)
+    if not (mine.get("job_models") or {}).get(job):
+        return None
+    pick = job_picks(store.current_document("planning"), store.current_document("task_policy"), mine).get(job)
+    return pick if pick and _can_run([pick], user_keys_api.providers_of(owner)) else None
+
+
+def pick_first(pairs: list[str], pick: str | None) -> list[str]:
+    """The sysadmin's candidates for planning or for a review, harness pairs in the order tried, with the person's
+    pick's own pair first and the rest in order, so no model is tried twice. With no pick, and with one the list does
+    not name, the list as it is."""
+    first = [pair for pair in pairs if pick and ai_models.split(pair)[1] == pick][:1]
+    return [*first, *(pair for pair in pairs if ai_models.split(pair)[1] != pick)] if first else pairs
 
 
 def _with_pick(tier: dict[str, Any], pick: str) -> dict[str, Any]:
@@ -228,23 +288,19 @@ def coding(tiers_document: dict[str, Any], providers: list[str] | None) -> dict[
     sysadmin lists for easier tiers alone, each with the tiers that list it: a person may pick one, and Settings
     warns them. The sysadmin's own lists decide it, so nothing here ranks a model. providers: the ones the person has
     a key for, whose models alone are offered. None when the deployment's keys pay, and every model is."""
-
-    def runs(models: list[str]) -> list[str]:
-        return models if providers is None else ai_models.for_providers(models, providers)
-
     by_tier = models_by_tier(tiers_document)
     described = {
         str(tier.get("name")): str(tier.get("description") or "")
         for tier in tiers_document.get("tiers") or []
         if isinstance(tier, dict)
     }
-    offered = runs(list(dict.fromkeys(model for models in by_tier.values() for model in models)))
+    offered = _can_run(list(dict.fromkeys(model for models in by_tier.values() for model in models)), providers)
     # The tiers that list each model, easiest first, as the tiers are ordered.
     listed = {model: [name for name, models in by_tier.items() if model in models] for model in offered}
     easier: list[str] = []
     tiers_of: list[dict[str, Any]] = []
     for name, models in by_tier.items():
-        mine = runs(models)
+        mine = _can_run(models, providers)
         tiers_of.append(
             {
                 "name": name,
@@ -256,6 +312,21 @@ def coding(tiers_document: dict[str, Any], providers: list[str] | None) -> dict[
         )
         easier.append(name)
     return {"tiers": tiers_of, "models": offered}
+
+
+def job_choices(
+    planning_document: dict[str, Any], task_policy: dict[str, Any], providers: list[str] | None
+) -> list[dict[str, Any]]:
+    """What a person picks their planning and reviews models from on Settings, one row each: what the pick is saved
+    under (`job`), its name, what its model does, Muxxy's choice, and the models they may pick, in the order tried.
+    Those are the sysadmin's models for that work that the person's keys can run, and Muxxy's choice is the first, or
+    None when there is none. providers: as `coding` takes them."""
+    rows = []
+    for job, models in models_by_job(planning_document, task_policy).items():
+        name, does = JOBS[job]
+        mine = _can_run(models, providers)
+        rows.append({"job": job, "name": name, "description": does, "choice": next(iter(mine), None), "models": mine})
+    return rows
 
 
 def _kept(value: Any, was: Any) -> bool:
@@ -274,8 +345,8 @@ def check(
 
     saved: their overrides as they were. A limit they left alone is not judged. The sysadmin may lower a ceiling
     below a limit a user saved, and that limit must not stop them from saving anything else: it is held to the
-    ceiling when it is read. Their coding models are not judged at all, since `picks` reads past a pick that no
-    longer fits."""
+    ceiling when it is read. Their picks of a model are not judged at all, since a pick that no longer fits is read
+    past (`_pick`)."""
     was = saved or {}
     reasons: list[str] = []
     for repo, mine_for in (mine.get("repos") or {}).items():

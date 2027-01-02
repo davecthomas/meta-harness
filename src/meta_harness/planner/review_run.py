@@ -4,8 +4,9 @@ A review run reviews a subject: something with versions, a prompt, a skill, and 
 A goal's plan is one subject (plan_review.py) and a goal's document the other (document_review.py). This module holds
 what every review run needs, and never asks which subject it has:
 
-- the reviewers in order: the subject names them, and the task pins every one in that order, so the run moves to
-  the next when one cannot go on. The review records the first;
+- the reviewers in order: the subject names them, the one the goal's owner picked for reviews goes first when it is
+  among them, and the task pins every one in that order, so the run moves to the next when one cannot go on. The
+  review records the first;
 - the read-only task: a planning task (type `plan`) that opens no pull request, told apart by its external ref,
   and titled for its subject (title). One the planner starts itself is held to what planning may spend unasked
   (planning_spend.py), and each is held to one review's spend limit (spend_limit);
@@ -41,7 +42,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, errors, goal_repos, outbound, said, shown
+from meta_harness import db, errors, goal_repos, outbound, overrides, owners, said, shown
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
 from meta_harness.health import dispatch as health_dispatch
@@ -125,8 +126,8 @@ class Subject(Protocol):
         """Whether the planner starts a review of the item by itself, given this run of reviews."""
         ...
 
-    def reviewers(self, config: dict[str, Any]) -> list[str]:
-        """The candidates its review pins, in order; empty when there is none."""
+    def reviewers(self, goal: dict, config: dict[str, Any]) -> list[str]:
+        """The candidates that may review the goal's item, in the sysadmin's order; empty when there is none."""
         ...
 
     def reads(self, goal: dict) -> Any:
@@ -574,9 +575,10 @@ def _decide(subject: Subject, goal: dict, item: dict, asked_by: str | None) -> _
     config = _planning_settings()
     if not asked_by and not subject.owed(goal, item, found, config):
         return None
-    others = subject.reviewers(config)
+    others = subject.reviewers(goal, config)
     if not others:
         raise ReviewError(subject.no_reviewer)
+    others = overrides.pick_first(others, overrides.job_pick(overrides.REVIEWS, owners.owner_of(goal)))
     return _Decided(
         config=config,
         version=version,
