@@ -95,6 +95,13 @@ test("the page has no Allowed models, no provider switch and no harness profile 
   expect(more.textContent).toContain("Plan a goalpi-plan");
 });
 
+test("a state that cannot be read says why in place of the page", async () => {
+  page(fakeModels(), undefined, "/v1/config/ai-models");
+
+  expect(await screen.findByText(/Not allowed/)).toBeTruthy();
+  expect(screen.queryByTestId("place-tier:easy")).toBeNull();
+});
+
 test("a catalog that cannot be read leaves the models without prices, and they still pick", async () => {
   const fake = page(fakeModels(), undefined, "/v1/config/catalog");
 
