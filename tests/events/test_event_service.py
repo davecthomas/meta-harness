@@ -144,6 +144,46 @@ def test_read_since_a_time_leaves_out_what_came_before(run_id: str) -> None:
         assert [e["payload"]["n"] for e in page["events"]] == [2]
 
 
+def test_the_goals_asked_about_are_given_with_each_candidate_a_run_of_theirs_started_on() -> None:
+    """What the planner asks after a model is replaced (planner/model_swaps.py): a run is known from its start."""
+    from datetime import UTC, datetime, timedelta
+
+    from meta_harness.run_service import run_provenance
+
+    mine, other = f"g-{uuid.uuid4().hex[:8]}", f"g-{uuid.uuid4().hex[:8]}"
+    opus, sonnet = "harness:pi-lean/claude:claude-opus-5-5", "harness:pi-careful/claude:claude-sonnet-5-5"
+    now = datetime.now(UTC)
+
+    def started(goal: str, candidate: str, attempt: int, at: datetime = now) -> store.NewEvent:
+        task = f"t-{goal}"
+        origin = run_provenance.TaskOrigin(task_id=task, goal_id=goal)
+        made = run_provenance.build(origin, f"{task}:run-{attempt}", "task", candidate, "repo-task-v7", "standard")
+        return store.NewEvent(uuid.uuid4(), run_provenance.EVENT_TYPE, 1, at, "run", task_id=task, payload=made)
+
+    with db.connect(autocommit=True) as conn:
+        store.sync_registry(conn)
+        store.append(
+            conn,
+            [
+                started(mine, opus, 1),
+                started(mine, opus, 2),
+                started(mine, sonnet, 3, now - timedelta(days=8)),
+                started(other, sonnet, 1),
+                store.NewEvent(**_parsed(_ping("a-run", 1, tags={"goal_id": mine}))),
+            ],
+        )
+        week = now - timedelta(days=7)
+
+        assert store.started_on(conn, [mine], week) == [(mine, opus)], "each pair once, and only a run's start"
+        assert sorted(store.started_on(conn, [mine, other], now - timedelta(days=9))) == sorted(
+            [(mine, opus), (mine, sonnet), (other, sonnet)]
+        ), "every goal asked about, from the time given"
+        assert store.started_on(conn, [], week) == []
+        # The store holds a console user to the goals they may read, as it does for every read.
+        with work.Work.from_request("ana@example.com", "user").run():
+            assert store.started_on(conn, [mine], week) == []
+
+
 def test_the_outbox_drops_only_the_rejected_event(run_id):
     with _Server() as server:
         client = EventClient(server.url, source="test")

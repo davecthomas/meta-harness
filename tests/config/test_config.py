@@ -1340,6 +1340,36 @@ def test_the_page_reads_one_state_for_the_saved_version_and_for_a_draft_which_sa
     assert page.get(MODELS).json()["version"] == 1 and not page.events.events
 
 
+def test_a_draft_sent_with_replacements_comes_back_swapped_in_each_job_tier_and_classifier_and_saves_nothing(
+    page,
+) -> None:
+    """Replace everywhere on a page that holds unsaved edits: the swap is made in the draft, and the page stages it."""
+    draft = page.get(MODELS).json()["document"]
+    # An edit the page has not saved. The swap reaches it too.
+    draft["router"]["classifier"]["fallbacks"][-1] = {"engine": "claude", "model": "claude-opus-5-5"}
+    jobs = [key for key, job in draft["jobs"].items() if OPUS in job["models"]]
+    tiers = [tier["name"] for tier in draft["router"]["tiers"] if OPUS in ai_models.tier_models(tier)]
+    assert {"plan", "pr_review"} <= set(jobs) and {"easy", "complex"} <= set(tiers)
+
+    answer = page.post(DRAFT, json={"document": draft, "replacements": {OPUS: NEXT_OPUS}})
+
+    assert answer.status_code == 200, answer.text
+    document = answer.json()["document"]
+    assert OPUS not in json.dumps(document), "no job, tier or classifier still names the old model"
+    assert all(NEXT_OPUS in document["jobs"][key]["models"] for key in jobs)
+    swapped = {tier["name"]: tier for tier in document["router"]["tiers"]}
+    assert all(NEXT_OPUS in ai_models.tier_models(swapped[name]) for name in tiers)
+    assert f"harness:pi-careful/{NEXT_OPUS}" in swapped["complex"]["models"], "as a save stores it: a pair"
+    assert document["router"]["classifier"]["fallbacks"][-1]["model"] == "claude-opus-5-6"
+    # The state beside it is the swapped draft's: nothing stops its save, and the row is gone.
+    state = answer.json()["state"]
+    assert state["problems"] == [] and "claude-opus-5-5" not in {row["model"] for row in state["offers"]}
+    # Nothing is saved, so nobody is told and no pick moves.
+    saved = page.get(MODELS).json()
+    assert saved["version"] == 1 and OPUS in ai_models.named(saved["document"])
+    assert not page.events.events and not page.replaced
+
+
 def test_a_version_whose_only_fault_is_a_missing_reviewer_saves_and_warns_while_a_person_is_affected(page) -> None:
     document = page.get(MODELS).json()["document"]
     document["jobs"]["pr_review"]["models"] = ["openai-responses:gpt-6-sol"]

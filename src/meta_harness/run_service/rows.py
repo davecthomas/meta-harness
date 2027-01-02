@@ -51,14 +51,5 @@ def of_tasks(conn: psycopg.Connection, task_ids: list[str]) -> list[TupleRow]:
     ).fetchall()
 
 
-def tasks_that_ran(conn: psycopg.Connection, models: list[str]) -> list[TupleRow]:
-    """Each task with a run on one of these models, each <engine>:<model>, and that model. A run is recorded when it
-    ends, so a task whose first run is still going is not among them. The planner tells the people whose work ran on
-    a model a sysadmin replaced (planner/model_swaps.py)."""
-    return conn.execute(
-        "SELECT DISTINCT task_id, model FROM run_service.run WHERE model = ANY(%s)", (models,)
-    ).fetchall()
-
-
 # When each run of a task ended, for a join with the task's stops (stop_steps/stops.py).
 RUNS_TO_JOIN: LiteralString = "SELECT task_id, ended_at FROM run_service.run"

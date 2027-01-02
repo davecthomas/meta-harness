@@ -126,6 +126,68 @@ def test_a_pick_no_tier_names_and_a_pick_for_a_tier_that_is_gone_change_nothing_
     assert overrides.check(mine, SYSADMINS, "100.00") == []
 
 
+# Tiers whose models carry a version. Complex names two versions of one model, and standard one of another provider's.
+VERSIONED = {
+    "tiers": [
+        {
+            "name": "standard",
+            "models": ["harness:lean/claude:claude-sonnet-5-5", "harness:lean/openai-responses:gpt-6-sol"],
+        },
+        {
+            "name": "complex",
+            "models": ["harness:careful/claude:claude-opus-5-4", "harness:careful/claude:claude-opus-5-6"],
+        },
+    ]
+}
+
+
+@pytest.mark.parametrize(
+    ("saved", "pick", "why"),
+    [
+        ("claude:claude-opus-5-5", "claude:claude-opus-5-6", "the newest version the tiers name, from another tier"),
+        ("harness:gone/claude:claude-opus-5-5", "claude:claude-opus-5-6", "a pair the checkboxes saved, the same way"),
+        ("claude:claude-opus-5-7", "claude:claude-opus-5-6", "the sysadmin went back: the newest they still name"),
+        ("claude:claude-opus-5-4", "claude:claude-opus-5-4", "a tier still names it: left as it is, whatever is newer"),
+        ("claude:claude-haiku-5-5", None, "the tiers name no version of it"),
+        ("openai-responses:gpt-6-luna", None, "gpt-6-sol is another model, not a version of it"),
+        ("openai:gpt-5-sol", None, "the same name under another engine is not the same model"),
+        ("claude:claude-opus-4-5-20251101", None, "a name with a date gives no version to order by"),
+    ],
+)
+def test_a_pick_the_tiers_stopped_naming_reads_as_the_newest_version_of_the_same_model_they_name(saved, pick, why):
+    mine = {"models": {"standard": [saved]}}
+
+    assert overrides.picks(VERSIONED, mine) == ({"standard": pick} if pick else {}), why
+    # What runs is what is read: the pick first on the tier's own profile, or the sysadmin's own document.
+    routed = overrides.tiers(VERSIONED, mine)
+    if pick:
+        assert overrides.tier_models(routed)["standard"] == [
+            f"harness:lean/{pick}",
+            "harness:lean/claude:claude-sonnet-5-5",
+            "harness:lean/openai-responses:gpt-6-sol",
+        ], why
+    else:
+        assert routed is VERSIONED, why
+
+
+def test_a_pick_is_looked_up_by_its_family_only_once_the_tiers_stop_naming_it(monkeypatch):
+    """`picks` runs for every task's route, so a pick that still fits costs no more than it did."""
+    from meta_harness.config import catalog
+
+    asked: list[str] = []
+    real = catalog.family
+    monkeypatch.setattr(catalog, "family", lambda name: asked.append(name) or real(name))
+
+    assert overrides.picks(VERSIONED, {"models": {"standard": ["claude:claude-opus-5-4"]}}) == {
+        "standard": "claude:claude-opus-5-4"
+    }
+    assert asked == [], "a tier names it: its family is not read"
+    assert overrides.picks(VERSIONED, {"models": {"standard": ["claude:claude-opus-5-5"]}}) == {
+        "standard": "claude:claude-opus-5-6"
+    }
+    assert asked[0] == "claude-opus-5-5", "the one rule for a family is the catalog's, asked by name"
+
+
 def test_a_tier_saved_with_two_profiles_keeps_its_own_pairs_as_saved_after_the_pick():
     mixed = {
         "tiers": [
@@ -246,10 +308,10 @@ def test_a_save_of_something_else_works_with_a_saved_limit_above_a_lowered_ceili
     assert console.get("/v1/me/settings", headers=_as(ana)).json()["overrides"]["budgets"]["large"] == "50"
 
 
-def _with_tiers(monkeypatch) -> None:
+def _with_tiers(monkeypatch, tiers: dict = TIERS) -> None:
     """The routes read these tiers, so the test names its own models."""
     real = config_store.current_document
-    monkeypatch.setattr(config_store, "current_document", lambda kind: TIERS if kind == "tiers" else real(kind))
+    monkeypatch.setattr(config_store, "current_document", lambda kind: tiers if kind == "tiers" else real(kind))
 
 
 @pytestmark_db
@@ -293,6 +355,34 @@ def test_settings_serves_a_pick_the_checkboxes_saved_as_the_model_the_menus_show
     assert console.get("/v1/me/settings", headers=_as(bo)).json()["overrides"]["models"] == {}, (
         "several pairs: Muxxy's choice"
     )
+
+
+@pytestmark_db
+def test_settings_serves_the_newer_model_for_a_pick_the_tiers_stopped_naming_and_a_save_keeps_it(console, monkeypatch):
+    from meta_harness import db
+    from meta_harness.planner import settings
+
+    _with_tiers(monkeypatch, VERSIONED)
+    ana = f"ana-{uuid.uuid4().hex[:6]}@example.com"
+    deployment = work.Work.for_deployment("a test's row, with a pick from before the tiers changed")
+    stale = settings.UserSettings(overrides=settings.Overrides(models={"complex": ["claude:claude-opus-5-5"]}))
+    with db.session(deployment, autocommit=True) as conn:
+        settings.write(conn, ana, stale)
+
+    mine = console.get("/v1/me/settings", headers=_as(ana)).json()
+
+    assert mine["overrides"]["models"] == {"complex": ["claude:claude-opus-5-6"]}, "the menu shows the model that runs"
+    # She saves something else. The page sends back what it was served, and her pick is saved as the newer model.
+    mine["notifications"] = not mine["notifications"]
+    saved = console.put("/v1/me/settings", json=mine, headers=_as(ana))
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["overrides"]["models"] == {"complex": ["claude:claude-opus-5-6"]}
+    with db.session(deployment, autocommit=True) as conn:
+        assert settings.read(conn, ana).overrides.models == {"complex": ["claude:claude-opus-5-6"]}
+    # A page opened before the tiers changed still sends the old model, and the save does not drop her pick.
+    mine["overrides"]["models"] = {"complex": ["claude:claude-opus-5-5"]}
+    again = console.put("/v1/me/settings", json=mine, headers=_as(ana))
+    assert again.json()["overrides"]["models"] == {"complex": ["claude:claude-opus-5-6"]}
 
 
 @pytestmark_db

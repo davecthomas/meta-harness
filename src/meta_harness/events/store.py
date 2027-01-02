@@ -1,7 +1,8 @@
 """The event service's Postgres store: append, read, and the rows `tail` sends.
 
-Only the event service imports this module. Producers and consumers use the
-event service's HTTP interface, through `meta_harness.events.client`.
+Producers and consumers use the event service's HTTP interface, through
+`meta_harness.events.client`. Beside the event service, only code that asks one
+thing of the table on a connection of its own imports this module.
 """
 
 import json
@@ -250,6 +251,25 @@ def read(
             [from_position, *params, limit],
         )
         return [_jsonable(row) for row in cur.fetchall()]
+
+
+def started_on(conn: psycopg.Connection, goal_ids: list[str], since: datetime) -> list[tuple[str, str]]:
+    """Each of these goals with each candidate a run of it has started on, each pair once: the goal and the harness
+    pair that the run's `run_provenance` names. That event is recorded before a run starts, so a run still going
+    counts, and so does every run that has ended.
+
+    since: when the oldest of these goals was made. No run of theirs is older, so the (event_type, time_utc) index
+    reads the runs from then on and no others. An event's time is its producer's clock, which may be behind the
+    clock that timed the goal (problem.CLOCK_SKEW)."""
+    earliest = since - problem.CLOCK_SKEW
+    where, params = _where({"event_type": "run_provenance", "since": earliest.isoformat()})
+    # Fixed text, as in `changed`.
+    query = cast(
+        LiteralString,
+        "SELECT DISTINCT payload->>'goal_id', payload->>'candidate' FROM events.event "
+        f"WHERE payload->>'goal_id' = ANY(%s){where}",
+    )
+    return [(str(goal), str(candidate)) for goal, candidate in conn.execute(query, [goal_ids, *params]).fetchall()]
 
 
 def _jsonable(row: dict[str, Any]) -> dict[str, Any]:
