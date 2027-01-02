@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { Badge, Button, Center, Group, List, Loader, Modal, Paper, Stack, Table, Tabs, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
@@ -24,14 +24,14 @@ import { ReposView } from "./ReposView";
 import { ProfilesView } from "./ProfilesView";
 import { SkillsView } from "./SkillsView";
 import { JsonDialog, ReviewDialog, StagedBar } from "./StagedChanges";
-import { AiModelsView } from "./AiModelsView";
-import { ModelHelp, modelLabel, SAVE_HELP } from "./ModelHelp";
+import { AiModelsView, ModelWarnings } from "./AiModelsView";
+import { useModelsDraft } from "./modelsDraft";
 import { TrackersView } from "../trackers/TrackersView";
 import { countChanges, reasonTarget, setIn, shapeProblems } from "./staging";
 import type { Run } from "../../action";
 import { useData } from "../../data";
 import { keepTab, keptTab } from "./keptTab";
-import { dateTimeWithZone, number } from "../../display";
+import { counted, dateTimeWithZone, number } from "../../display";
 import { Notice } from "../../components/Notice";
 
 const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", rollback: "orange" };
@@ -55,6 +55,8 @@ export function ConfigPage() {
   const ceilings = config?.spend_ceilings ?? null;
   const advanced = config?.advanced ?? null;
   const autoscale = config?.autoscale ?? false;
+  // How many models the AI models tab offers to replace, which its tab shows.
+  const toReplace = useData(kinds?.some((k) => k.kind === "ai_models") ? api.aiModels() : null).data?.state.offers.length ?? 0;
   // A `kind` in the address always wins: a link from Help, Needs you or an error opens its own tab. The router's
   // tiers are part of AI models now: an old link to them goes there.
   const asked = params.get("kind") as ConfigKind | null;
@@ -98,7 +100,7 @@ export function ConfigPage() {
           <Tabs.List mb="lg">
             {kinds.filter(tabbed).map((k) => (
               // The tab names the kind alone, so the row fits one line; its version is in the panel under it.
-              <Tabs.Tab key={k.kind} value={k.kind}>{k.title}</Tabs.Tab>
+              <Tabs.Tab key={k.kind} value={k.kind} rightSection={k.kind === "ai_models" && toReplace > 0 && <ToReplace count={toReplace} />}>{k.title}</Tabs.Tab>
             ))}
           </Tabs.List>
         </SideScroll>
@@ -110,6 +112,12 @@ export function ConfigPage() {
       </Tabs>
     </>
   );
+}
+
+// The mark beside the AI models tab's name: how many models it offers to replace.
+function ToReplace({ count }: { count: number }) {
+  const name = `${counted(count, "model")} to replace`;
+  return <Badge size="sm" circle aria-label={name} title={name} data-testid="tab-models-to-replace">{number(count)}</Badge>;
 }
 
 // asDeployment: what a profile or a repo that leaves its own setting out gets (GET /v1/config `as_deployment`).
@@ -131,10 +139,8 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
   const [editingJson, setEditingJson] = useState(false);
   const [viewing, setViewing] = useState<ConfigVersion | null>(null);
   const profilesData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.config("profiles") : null).data;
-  const skillsData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.config("skills") : null).data;
+  const skillsData = useData(["profiles", "skills"].includes(summary.kind) ? api.config("skills") : null).data;
   const aiModels = summary.kind === "ai_models";
-  const catalog = useData(aiModels ? api.configCatalog() : null);
-  const waiting = aiModels && !catalog.data?.read_at;
   const profileDocs = profilesData?.document.profiles ?? {};
   const profileNames = Object.keys(profileDocs);
   const skillNames = Object.keys(skillsData?.document.skills ?? {}).sort();
@@ -148,11 +154,20 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
   const overage = advancedDoc ? (advancedDoc.document.default_overage_percent ?? advanced?.default_overage_percent?.default ?? null) : null;
 
   const original = current?.document ?? {};
-  const document = staged ?? original;
-  const count = current ? countChanges(original, document) : 0;
+  // AI models: the service checks each change to the draft, and says what the draft changes (modelsDraft.ts).
+  const stageModels = useCallback((next: Record<string, any> | null) => {
+    setStaged(next);
+    setReasons([]);
+    if (!next) setNote("");
+  }, []);
+  const models = useModelsDraft(aiModels && !!current, original, staged, stageModels, !changes);
+  const document = (aiModels ? models?.document : staged) ?? original;
+  const count = !current ? 0 : aiModels ? (staged ? (models?.changes.length ?? 0) : 0) : countChanges(original, document);
+  const dirty = aiModels ? !!staged : count > 0;
 
   // Stages a whole document; one that matches the active version leaves nothing staged.
   const replace = (next: Record<string, any>) => {
+    if (models) return models.change(next);
     if (!countChanges(original, next)) return discard();
     // The refusal describes the document we sent, not the corrected draft.
     if (reasons.length && countChanges(document, next)) setReasons([]);
@@ -172,7 +187,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
     reviewFailed.current = null;
     let saved: ConfigVersion;
     try {
-      saved = await run(api.saveConfig(summary.kind, staged, note));
+      saved = await run(api.saveConfig(summary.kind, aiModels ? document : staged, note));
     } catch (err) {
       reviewFailed.current = err;
       if (err instanceof ApiError && err.reasons.length) return setReasons(err.reasons);
@@ -202,7 +217,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
         if (!saved && failed) reject(failed);
         else resolve(saved);
       };
-      setReviewing(true);
+      openReview();
     });
   }
 
@@ -213,12 +228,30 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
     done?.(saved);
   }
 
+  // Opening the review of AI models has the service check the draft again. It saves nothing.
+  function openReview() {
+    models?.check();
+    setReviewing(true);
+  }
+
+  // Replace everywhere and Replace all. With a draft on the page, the swap is staged in it. With none, it is saved
+  // at once as one version, unless it would add a warning: the answer is then the swapped draft with nothing saved,
+  // and the review opens on it.
+  async function swapModels(run: Run, swap: Record<string, string>): Promise<void> {
+    if (!models) return;
+    if (staged) return models.change(models.document, swap);
+    const answer = await run(api.replaceModels(swap));
+    if (answer.saved) return changed(answer, "saved");
+    await models.change(answer.document);
+    setReviewing(true);
+  }
+
   // Saving from the prompt (leaving the page, or before a rollback) goes through the same review and note as
   // Review and save; the leave goes ahead only once that save succeeds.
   const unsaved = useUnsavedChanges({
-    dirty: count > 0,
+    dirty,
     describe: `the ${KIND_NAMES[summary.kind]}, made on version ${current?.version ?? ""}`,
-    save: waiting ? undefined : review,
+    save: review,
     saveOpensDialog: true,
     discard,
   });
@@ -243,6 +276,8 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
     readOnly: !changes,
   };
   const loose = reasons.filter((r) => reasonTarget(summary.kind, document, r) === null);
+  // What the service says would stop a save of the AI models draft, which the review shows in place of Save.
+  const problems = models && staged ? models.state.problems.map((problem) => problem.says) : undefined;
 
   // Inside, every shared control reads the kind's level (access.ts Holds): a reader gets no Make active and no field
   // that edits, and the page draws no Edit JSON and no Save.
@@ -258,16 +293,12 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
               {current.note && current.origin !== "seed" ? ` · ${current.note}` : ""}
             </Text>
           </Stack>
-          <Group gap={4}>
-            {changes && !count && <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>}
-            {aiModels && <ModelHelp about="AI models">Allowed models sets the choices for everyone. Jobs and tiers decide what runs. A sysadmin can also edit the whole version as JSON. {SAVE_HELP}</ModelHelp>}
-          </Group>
+          {changes && !dirty && <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>}
         </Group>
       </Paper>
 
-      {changes && count > 0 && (
-        <StagedBar count={count} version={current.version} onEdit={() => setEditingJson(true)} onDiscard={discard} onReview={() => setReviewing(true)}
-          help={aiModels && <ModelHelp about="Review and save">{SAVE_HELP}</ModelHelp>} />
+      {changes && dirty && (
+        <StagedBar count={count} version={current.version} onEdit={() => setEditingJson(true)} onDiscard={discard} onReview={openReview} />
       )}
       {loose.length > 0 && (
         <Notice tone="error" mb="md" title="Not saved. Fix these problems, then save again.">
@@ -275,14 +306,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
         </Notice>
       )}
 
-      {summary.kind === "ai_models" && (
-        <AiModelsView
-          staging={staging}
-          profileTools={Object.fromEntries(profileNames.map((name) => [name, profileDocs[name]?.tools ?? []]))}
-          version={current.version}
-          resolveEdits={count ? () => unsaved.confirm(() => {}) : undefined}
-        />
-      )}
+      {aiModels && (models ? <AiModelsView draft={models} profiles={profileNames} replace={swapModels} /> : <Center h={160}><Loader /></Center>)}
       {summary.kind === "profiles" && <ProfilesView staging={staging} skills={skillNames} sandboxServices={asDeployment?.sandbox_services ?? null} />}
       {summary.kind === "skills" && <SkillsView staging={staging} profiles={profileDocs} />}
       {summary.kind === "repos" && <ReposView staging={staging} asDeployment={asDeployment?.repos ?? null} />}
@@ -295,7 +319,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
       {summary.kind === "machine_prices" && <MachinePricesView staging={staging} />}
       {summary.kind === "trust" && <TrustView staging={staging} />}
 
-      <SectionTitle>{aiModels ? modelLabel("Version history", "Make active copies an earlier version into a new one. Save or discard your edits first. The same checks apply. You can't restore a retired model you removed.") : "Version history"}</SectionTitle>
+      <SectionTitle>Version history</SectionTitle>
       <DataTable head={["Version", "Change", "By", "When", "Note", ""]} minWidth={760}>
         {(versions ?? []).map((v) => (
           <Table.Tr key={v.version}>
@@ -319,7 +343,6 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
                 {v.version !== current.version && (
                   <ConfirmButton
                     label="Make active"
-                    disabled={waiting}
                     title={`Make version ${v.version} active again?`}
                     says="Muxxy saves it as a new version, and the next task uses it."
                     cancel="Keep current"
@@ -349,12 +372,14 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
           onClose={() => closeReview(false)}
           reasons={reasons}
           onSave={save}
-          blocked={waiting ? "Wait for the gateway's model list before saving." : undefined}
-          help={aiModels && <ModelHelp about="Save changes">{SAVE_HELP} Add a note to explain your changes in Version history.</ModelHelp>}
+          changes={models?.changes}
+          problems={problems}
+          checking={models?.checking}
+          notes={models && <ModelWarnings draft={models} onPick={() => closeReview(false)} />}
         />
       )}
       {changes && editingJson && (
-        <JsonDialog title={count ? `${summary.title}: draft for version ${number(current.version + 1)}` : `${summary.title}: copy of active version ${number(current.version)}`} document={document}
+        <JsonDialog title={dirty ? `${summary.title}: draft for version ${number(current.version + 1)}` : `${summary.title}: copy of active version ${number(current.version)}`} document={document}
           check={(d) => shapeProblems(summary.kind, d)} onClose={() => setEditingJson(false)} onApply={replace} />
       )}
     </Holds>
