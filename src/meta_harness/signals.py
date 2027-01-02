@@ -375,6 +375,7 @@ NOTICES = {
     notices.FIRST_GOAL_MET: "The goal's owner, once, for their first goal met",
     notices.TRUSTED: "The dev, once, when they are first trusted",
     notices.GOAL_STOPPED: "The goal's owner, when a sysadmin stopped it",
+    notices.MODELS_REPLACED: "Each person with a goal underway that ran on a model the save replaced",
 }
 
 

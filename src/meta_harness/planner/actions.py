@@ -1631,7 +1631,7 @@ def for_unmoved(items: list[dict]) -> list[dict]:
 
 def model_said(model: str, standing: str, sunset_date: str | None, used_by: list[str]) -> tuple[str, str]:
     """What changed and which work it affects, in the same words for the notice and the need."""
-    name = model.split(":", 1)[-1]
+    name = display.model_name(model)
     if standing == "retired":
         title = f"{name} no longer works."
     elif not sunset_date:

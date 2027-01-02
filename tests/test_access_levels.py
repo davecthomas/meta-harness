@@ -327,6 +327,8 @@ def test_every_configuration_kind_is_an_area_of_its_own():
         ("POST", "/v1/config/tiers/rollback", ("tiers", CHANGE)),
         ("GET", "/v1/config/ai-models", ("ai_models", READ)),
         ("POST", "/v1/config/ai-models/preview", ("ai_models", CHANGE)),
+        # It saves nothing, and still only a sysadmin sends a draft: its answer counts the keys other people hold.
+        ("POST", "/v1/config/ai-models/draft", ("ai_models", CHANGE)),
         ("POST", "/v1/config/ai-models/replace", ("ai_models", CHANGE)),
         # It reads any git URL it is given, so it is a change though it is a GET.
         ("GET", "/v1/config/skills/source", ("skills", CHANGE)),

@@ -1,6 +1,6 @@
 # Created by the meta-harness in run t-13e5d470c886:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""Each coding model needs its own limit. Other work can still use the default."""
+"""The longest reply a run asks a model for: its own number, and the default for a model the file does not name."""
 
 import json
 
@@ -41,6 +41,8 @@ def test_a_claude_limit_past_the_unstreamed_most_runs_on_a_gateway_that_streams(
     claude |= {model for model in LIMITS["models"] if model.startswith("claude-")}
     assert claude
     pinned = (REPO_ROOT / "deploy" / "vm" / "gateway.ref").read_text().strip()
-    for model in claude:
+    # A Claude model the file does not name is sent the default, so the default is held to the same rule.
+    for model in [*sorted(claude), "claude-with-no-entry"]:
         if routing.output_limit(model) > CLAUDE_UNSTREAMED_MOST:
             assert pinned != NO_STREAMING, model
+    assert routing.output_limit("claude-with-no-entry") == LIMITS["default"] == 64_000

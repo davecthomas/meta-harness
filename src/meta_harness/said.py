@@ -2221,7 +2221,7 @@ def waits_kind(kind: str, restarting: bool = False) -> str:
 
 def _and(names: list[str]) -> str:
     """Names as a sentence lists them: "a", "a and b", "a, b and c"."""
-    return " and ".join(part for part in (", ".join(names[:-1]), *names[-1:]) if part)
+    return display.listed(names)
 
 
 def _all_sandboxes(most: Any) -> str:
@@ -2681,6 +2681,16 @@ def sysadmin_stopped(reason: str) -> str:
     """The one sentence that says a sysadmin stopped a goal, with the reason in their own words: the notice its owner
     gets (planner/notices.py) and the line at the top of the goal's page while it stays paused (goal_standing.py)."""
     return f'The Muxxy sysadmin stopped this goal for this reason: "{" ".join(reason.split())}"'
+
+
+def models_replaced(swaps: Sequence[Sequence[str]]) -> str:
+    """The one sentence that tells a person a sysadmin replaced models their work ran on (planner/notices.py
+    MODELS_REPLACED): which took whose place, and that a run keeps the model it started on. swaps: each replaced
+    model's name with the name of the one that took its place, as people read them (display.model_name)."""
+    old = display.listed(list(dict.fromkeys(before for before, _ in swaps)))
+    new = display.listed(list(dict.fromkeys(after for _, after in swaps)))
+    replaced = display.listed([f"{before} with {after}" for before, after in swaps])
+    return f"The sysadmin replaced {replaced}. Work running now finishes on {old}. Work that starts next uses {new}."
 
 
 def pull_number(url: str | None) -> int | None:

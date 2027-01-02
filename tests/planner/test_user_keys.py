@@ -336,6 +336,55 @@ def _admin(email: str) -> None:
         )
 
 
+def test_the_sets_of_keys_people_hold_leave_out_a_classifier_key_and_a_person_whose_access_ended(keys):
+    from meta_harness import db
+
+    client, _, _, _ = keys
+    ana, bo, cy, gone, admin = _user("ana"), _user("bo"), _user("cy"), _user("gone"), _user("admin")
+    _admin(admin)
+    with db.connect(autocommit=True) as conn:
+        conn.execute("TRUNCATE planner.user_key")
+    assert user_keys_api.key_sets() == {}, "an admin with no key uses the deployment's, so they are in no set"
+
+    for person, providers in ((ana, ["anthropic", "typesafe"]), (bo, ["anthropic"]), (cy, ["typesafe"])):
+        for provider in providers:
+            client.put(f"/v1/me/keys/{provider}", json={"key": KEY}, headers=_as(person)).raise_for_status()
+    client.put("/v1/me/keys/openai", json={"key": KEY}, headers=_as(gone)).raise_for_status()
+    _admin(gone)
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.console_user SET status = 'deprovisioned' WHERE email = %s", (gone,))
+
+    assert user_keys_api.key_sets() == {frozenset({"anthropic"}): 2}
+
+
+def test_a_first_key_that_nothing_can_review_shows_on_the_ai_models_page_and_its_event_reads_the_page_again(
+    keys, model_catalog
+):
+    from meta_harness import db
+    from meta_harness.events import types
+
+    client, _, events, _ = keys
+    ana, admin = _user("ana"), _user("admin")
+    _admin(admin)
+    sysadmin = {**_as(admin), "X-MH-Role": "admin"}
+    with db.connect(autocommit=True) as conn:
+        conn.execute("TRUNCATE planner.user_key")
+    document = client.get("/v1/config/ai_models", headers=sysadmin).json()["document"]
+    document["jobs"]["pr_review"]["models"] = ["openai-responses:gpt-6-sol"]
+    assert client.put("/v1/config/ai_models", json={"document": document}, headers=sysadmin).status_code == 200
+    assert client.get("/v1/config/ai-models", headers=sysadmin).json()["state"]["warnings"] == []
+
+    client.put("/v1/me/keys/anthropic", json={"key": KEY}, headers=_as(ana)).raise_for_status()
+
+    warnings = client.get("/v1/config/ai-models", headers=sysadmin).json()["state"]["warnings"]
+    assert [(warning["at"], warning["says"]) for warning in warnings] == [
+        ("job:pr_review", "1 person has only an Anthropic key. Their pull requests would get no reviews.")
+    ]
+    # An open AI models page reads again when a key is saved or removed: the events change configuration.
+    assert ("user_key_set", {"provider": "anthropic"}) in events.events
+    assert "config" in types.CHANGES["user_key_set"] and "config" in types.CHANGES["user_key_removed"]
+
+
 def test_a_users_own_keys_pay_an_admin_with_none_uses_the_deployments_and_anyone_else_is_refused(keys):
     client, _, _, _ = keys
     ana, admin, bo = _user("ana"), _user("admin"), _user("bo")
