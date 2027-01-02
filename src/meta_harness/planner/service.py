@@ -2864,7 +2864,9 @@ def create_app(
     def coding_models(saved: dict[str, list[str]]) -> dict[str, list[str]]:
         """A user's coding models as they are saved and served: one model for each kind of task they picked one
         for, as `overrides.picks` reads what they saved. With none saved, the tiers are not read."""
-        return overrides.as_saved(config_store.current_document("tiers"), {"models": saved}) if saved else {}
+        if not saved:
+            return {}
+        return overrides.as_saved(overrides.picks(config_store.current_document("tiers"), {"models": saved}))
 
     @app.put(
         "/v1/me/settings",
