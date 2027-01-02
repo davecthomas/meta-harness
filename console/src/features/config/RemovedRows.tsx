@@ -1,11 +1,13 @@
-import { Button, Group, Paper, Stack, Text } from "@mantine/core";
+import { Group, Paper, Stack, Text } from "@mantine/core";
 import { IconArrowBackUp } from "@tabler/icons-react";
+import { ActionButton } from "../../components/ActionButton";
 import type { Staging } from "./ConfigViews";
 
-// One row an operator removed that is still in the active version: its name, and how to put it back.
+// One row an operator removed that is still in the active version: its name, and how to put it back. Putting it
+// back may wait for the service to check the draft, and a failure shows beside Undo.
 export interface Removed {
   name: string;
-  restore: () => void;
+  restore: () => void | Promise<void>;
 }
 
 // The entries of a document's map (repos, profiles, skills) that the staged changes removed. Putting one
@@ -30,9 +32,9 @@ export function RemovedRows({ what, rows, compact, testId }: { what: string; row
             <Text size={compact ? "xs" : "sm"}>
               Removed, not saved yet: {what} <Text span fw={600} ff="monospace" size={compact ? "xs" : "sm"}>{row.name}</Text>
             </Text>
-            <Button size="compact-xs" variant="default" leftSection={<IconArrowBackUp size={14} />} aria-label={`Undo removing ${what} ${row.name}`} onClick={row.restore}>
+            <ActionButton size="compact-xs" variant="default" leftSection={<IconArrowBackUp size={14} />} aria-label={`Undo removing ${what} ${row.name}`} doing="Undoing…" run={() => row.restore()}>
               Undo
-            </Button>
+            </ActionButton>
           </Group>
         ))}
       </Stack>

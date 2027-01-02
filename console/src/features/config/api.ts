@@ -79,31 +79,77 @@ export interface ModelCatalog {
   engines: { engine: string; provider: string; lists_models: boolean }[];
 }
 
-export interface ModelReplacement {
-  model: CatalogModel;
-  used_by: string[];
-  choices: CatalogModel[];
-}
-
-// A job that calls a model, as the AI models page lists it. tool: the tool its harness profile must have, ""
-// for a job of single calls. fallback: false when a second model cannot follow the first. optional: true when
-// the job may have no model, which turns it off.
-export interface AiModelJob {
-  key: string;
+// One place that chooses models, as the service lists it (config/ai_models.py `places`): a coding tier, a job or the
+// classifiers. at: what a problem, a warning and an offer point to. models: each <engine>:<model>, in the order tried.
+// profile: the harness profile its models run on, null for a place that runs in no task sandbox. choices: what may go
+// there, the newest version of each model first, with the older ones marked.
+export interface ModelPlace {
+  at: string;
   name: string;
   does: string;
-  tool: string;
-  fallback: boolean;
-  optional: boolean;
-  catalog: ModelKind;
-  // Whether the job's service tries a second model after the first: a job that does not takes one model.
+  kind: ModelKind;
+  models: string[];
+  profile: string | null;
   many: boolean;
+  optional: boolean;
+  choices: { name: string; older: boolean }[];
+}
+
+// What a warning's button does: its words, and the version with the fix applied. With no document, the page opens the
+// place's picker.
+export interface ModelWarning {
+  at: string;
+  says: string;
+  fix: { label: string; document: Record<string, any> | null };
+}
+
+export interface ModelPrices {
+  input_per_1m: string | null;
+  output_per_1m: string | null;
+}
+
+// One row of what can be replaced (config/replacements.py `Offer.served`). model and to are the names for people.
+// swap is what Replace everywhere sends. A model going away with no newer version has no `to`, and its replacement is
+// picked from choices.
+export interface ModelOffer {
+  model: string;
+  provider: string;
+  names: string[];
+  to: string | null;
+  swap: Record<string, string>;
+  price: ModelPrices;
+  to_price: ModelPrices | null;
+  costs: "less" | "same" | "more" | null;
+  used_by: { at: string; name: string }[];
+  keeps: { at: string; name: string }[];
+  standing: "retired" | "overdue" | "deprecated" | null;
+  sunset_date: string | null;
+  choices: string[];
+}
+
+// Everything the AI models page shows and checks for one version, saved or draft (config/ai_models.py `state`).
+export interface AiModelsState {
+  places: ModelPlace[];
+  problems: { at: string; says: string }[];
+  warnings: ModelWarning[];
+  offers: ModelOffer[];
+  replace_all: Record<string, string>;
 }
 
 export interface AiModelsPage {
-  jobs: AiModelJob[];
-  to_replace: ModelReplacement[];
+  version: number;
+  state: AiModelsState;
 }
+
+// A draft as a save would store it, with its state.
+export interface AiModelsDraft {
+  document: Record<string, any>;
+  state: AiModelsState;
+}
+
+// What a replacement answers: the version it saved, or, when the swap would add a warning, the swapped draft with
+// nothing saved.
+export type ModelsReplaced = (ConfigVersion & { saved: true; state: AiModelsState }) | (AiModelsDraft & { saved: false });
 
 // The task policy's spend ceilings, by key, as GET /v1/config serves them: each one's amount when the policy leaves
 // it out, and the highest a save takes. A service from before them serves none, and the fields then name no amount.
@@ -152,7 +198,7 @@ export interface DisplaySettings {
 
 // When the next of these models' sunset dates has passed, null when none is to come: a model is overdue from the UTC
 // day after its own (config/catalog.py standing).
-function nextSunset(models: readonly CatalogModel[] = []): number | null {
+function nextSunset(models: readonly { sunset_date: string | null }[] = []): number | null {
   const passed = models.flatMap((model) => (model.sunset_date ? [utcDayAfter(model.sunset_date)] : []));
   const coming = passed.filter((at) => at > Date.now());
   return coming.length ? Math.min(...coming) : null;
@@ -182,15 +228,23 @@ export const configApi = {
   // A read of the gateway's list that finds it the same records no event: the page says when the list was last read as
   // it was when the page read it. Both answers go out of date when a model's sunset date passes.
   configCatalog: () => read<ModelCatalog>("/v1/config/catalog", { on: ["config"], until: (catalog) => nextSunset(catalog.models) }),
-  aiModels: () => read<AiModelsPage>("/v1/config/ai-models", {
-    on: ["config"], until: (page) => nextSunset(page.to_replace?.map(({ model }) => model)),
+  // The page's state for the saved version. A service from before the state answers none: the read fails, and the
+  // store reads again.
+  aiModels: () => read<AiModelsPage>("/v1/config/ai-models", { on: ["config"], until: (page) => nextSunset(page.state.offers) }, (page: AiModelsPage) => {
+    if (!page?.state) throw new Error("The server's answer lacks what this page shows. The server may be older than the page, as during an update. Try again in a minute.");
+    return page;
   }),
-  replaceModels: (replacements: Record<string, string | null>) =>
-    send<ConfigVersion>("/v1/config/ai-models/replace", { method: "POST", body: JSON.stringify({ replacements }) }, { changes: [{ kinds: ["config", "needs"] }], shows: shows(configApi.config("ai_models"), (active: ConfigVersion) => active) }),
-  // Check against the draft, including other edits. Neither request saves a version.
-  previewModelChange: (document: Record<string, unknown>, model: string, replacement?: string) =>
-    send<{ choices: string[] } | { document: Record<string, unknown> }>("/v1/config/ai-models/preview",
-      { method: "POST", body: JSON.stringify({ document, model, replacement }) }, {}),
+  // The same state for a draft, with the draft as a save would store it. It saves nothing, so the store holds its
+  // answer as it holds a read's. replacements: swaps to apply to the draft first, each <engine>:<model> to the one that
+  // takes its place. In the document, a tier may name its `profile` once and its models alone.
+  aiModelsDraft: (document: Record<string, unknown>, replacements?: Record<string, string>) =>
+    read<AiModelsDraft>("/v1/config/ai-models/draft", { on: ["config"], until: (draft) => nextSunset(draft.state.offers) }, undefined,
+      replacements ? { document, replacements } : { document }),
+  // Replaces models in every job, tier and classifier as one new version. review: a swap that would add a warning
+  // saves nothing, and answers the swapped draft for the page's review.
+  replaceModels: (replacements: Record<string, string>) =>
+    send<ModelsReplaced>("/v1/config/ai-models/replace", { method: "POST", body: JSON.stringify({ replacements, review: true }) },
+      { changes: [{ kinds: ["config", "needs"] }], shows: shows(configApi.config("ai_models"), (answer: ModelsReplaced, shown: ConfigVersion | null) => (answer.saved ? answer : shown)) }),
   // Read a skill from a git repository or from its files, to look at before it is staged. Saves nothing.
   readSkill: (from: { url?: string; ref?: string; path?: string; files?: Record<string, string> }) =>
     send<{ name: string; skill: SkillEntry }>("/v1/config/skills/read", { method: "POST", body: JSON.stringify(from) }, {}),

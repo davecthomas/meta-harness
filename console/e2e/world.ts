@@ -129,6 +129,8 @@ function daysOf(from: string | null, to: string | null): string[] {
 const OPUS = "claude:claude-opus-5-5";
 const SONNET = "claude:claude-sonnet-5-5";
 const HAIKU = "claude:claude-haiku-5-5";
+// An earlier version of Sonnet, which a menu folds under Show older versions.
+const OLD_SONNET = "claude:claude-sonnet-5-4";
 const EMBEDDING = "openai:text-embedding-3-small";
 const VOICE = "openai-realtime:voice";
 const CATALOG = {
@@ -139,7 +141,7 @@ const CATALOG = {
     google: { configured: false, setting: "GOOGLE_GEMINI_API_KEY" },
     bedrock: { configured: false, setting: null },
   },
-  models: [OPUS, SONNET, HAIKU, EMBEDDING, VOICE, "openai-decisions", "gemini:example", "bedrock:example"].map((name) => ({
+  models: [OPUS, SONNET, HAIKU, EMBEDDING, VOICE, "openai-decisions", "gemini:example", "bedrock:example", OLD_SONNET].map((name) => ({
     name, provider: name.startsWith("claude:") ? "anthropic" : name.startsWith("gemini:") ? "google" : name.startsWith("bedrock:") ? "bedrock" : "openai",
     engine: name.split(":")[0], model: name.split(":")[1] ?? "",
     kinds: name === EMBEDDING ? ["embedding"] : name === VOICE ? ["speech"] : name === "openai-decisions" ? ["classification"] : ["completions", "classification"],
@@ -179,6 +181,57 @@ const AI_MODEL_JOBS = {
   ].map((job) => ({ ...job, catalog: job.key === "similar_goals" ? "embedding" : "completions" })),
   to_replace: [{ model: CATALOG.models[2], used_by: ["Report on work", "the classifiers"], choices: [CATALOG.models[1], CATALOG.models[0]] }],
 };
+// The AI models page's state for a version, saved or draft, as the service gives it (config/ai_models.py `state`):
+// each tier, each job and the classifiers as a place with what it may take, and what can be replaced. Haiku is going
+// away, so a version that still names it is offered Sonnet in its place.
+type ModelsDocument = { router: { tiers: Record<string, any>[]; classifier: Record<string, any> }; jobs: Record<string, { profile?: string; models: string[] }> };
+const PAIR = /^harness:([^/]+)\//;
+const CHOICES: Record<string, { name: string; older: boolean }[]> = {
+  completions: [{ name: OPUS, older: false }, { name: SONNET, older: false }, { name: OLD_SONNET, older: true }],
+  embedding: [{ name: EMBEDDING, older: false }],
+  speech: [{ name: VOICE, older: false }],
+  classification: [{ name: "openai-decisions", older: false }, { name: OPUS, older: false }, { name: SONNET, older: false }],
+};
+function modelsState(document: ModelsDocument) {
+  const classifier = document.router.classifier;
+  const places = [
+    ...document.router.tiers.map((tier) => ({
+      at: `tier:${tier.name}`, name: `${tier.name.charAt(0).toUpperCase()}${tier.name.slice(1)} tasks`, does: tier.description ?? "", kind: "completions",
+      models: (tier.models as string[]).map((model) => model.replace(PAIR, "")), profile: tier.profile ?? PAIR.exec(tier.models[0] ?? "")?.[1] ?? "pi-lean",
+      many: true, optional: false, choices: CHOICES.completions,
+    })),
+    ...AI_MODEL_JOBS.jobs.map((job) => ({
+      at: `job:${job.key}`, name: job.name, does: job.does, kind: job.catalog, models: document.jobs[job.key]?.models ?? [], profile: document.jobs[job.key]?.profile ?? null,
+      many: job.many, optional: job.optional, choices: CHOICES[job.catalog],
+    })),
+    {
+      at: "classifier", name: "Classifiers", does: "Read each task and say which kind it is. Muxxy tries them in order", kind: "classification",
+      models: [classifier, ...(classifier.fallbacks ?? [])].filter((entry) => entry.engine && entry.engine !== "none").map((entry) => (entry.model ? `${entry.engine}:${entry.model}` : entry.engine)),
+      profile: null, many: true, optional: true, choices: CHOICES.classification,
+    },
+  ];
+  const uses = places.filter((place) => place.models.includes(HAIKU)).map((place) => ({ at: place.at, name: place.name }));
+  const price = { input_per_1m: "2", output_per_1m: "10" };
+  const offers = uses.length
+    ? [{ model: HAIKU.split(":")[1], provider: "anthropic", names: [HAIKU], to: SONNET.split(":")[1], swap: { [HAIKU]: SONNET }, price, to_price: price, costs: "same", used_by: uses, keeps: [], standing: "deprecated", sunset_date: "2027-03-01", choices: [] }]
+    : [];
+  return { places, problems: [], warnings: [], offers, replace_all: uses.length ? { [HAIKU]: SONNET } : {} };
+}
+// A draft as a save would store it: each model of a swap replaced, and a tier sent with its one profile and its models
+// alone written as the pairs the service stores.
+function storedDraft(document: ModelsDocument, swap: Record<string, string> = {}): ModelsDocument {
+  const text = Object.entries(swap).reduce((all, [old, now]) => all.split(old).join(now), JSON.stringify(document));
+  const swapped = JSON.parse(text) as ModelsDocument;
+  const tiers = swapped.router.tiers.map(({ profile, ...tier }) => (profile ? { ...tier, models: (tier.models as string[]).map((model) => `harness:${profile}/${model.replace(PAIR, "")}`) } : tier));
+  // A classifier names its engine and its model apart.
+  const replaced = (entry: Record<string, any>) => {
+    const [engine, model] = (swap[`${entry.engine}:${entry.model}`] ?? "").split(":");
+    return engine ? { ...entry, engine, model } : entry;
+  };
+  const { fallbacks, ...first } = swapped.router.classifier;
+  const classifier = { ...replaced(first), ...(fallbacks ? { fallbacks: fallbacks.map(replaced) } : {}) };
+  return { ...swapped, router: { ...swapped.router, tiers, classifier } };
+}
 const BASH_ALLOW = ["cd", "pwd", "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "git", "uv", "npm", "make"];
 const PROFILES = {
   profiles: {
@@ -580,7 +633,7 @@ export function answer(world: World, url: URL): unknown {
   }
   if (path === "/v1/config/models") return { models: [OPUS, SONNET, HAIKU].map((name) => ({ name, engine: name.split(":")[0], model: name.split(":")[1], status: "priced" })) };
   if (path === "/v1/config/catalog") return CATALOG;
-  if (path === "/v1/config/ai-models") return AI_MODEL_JOBS;
+  if (path === "/v1/config/ai-models") return { ...AI_MODEL_JOBS, version: 2, state: modelsState(AI_MODELS) };
   const kind = /^\/v1\/config\/(\w+)(\/versions)?$/.exec(path);
   // Only the kinds the AI models tab reads have a document here: a tab drawn over an empty one would show nothing.
   if (kind && DOCUMENTS[kind[1]]) return kind[2] ? { versions: configVersions(kind[1]) } : configVersions(kind[1])[0];
@@ -658,8 +711,13 @@ export function answer(world: World, url: URL): unknown {
 
 // The answer to a send a page makes by itself, which saves nothing: the ticket for its stream of events or for a
 // spoken conversation, which this service has neither of, and a public page's preview, drawn as the sysadmin types.
-export function sent(url: URL): unknown {
+export function sent(url: URL, body?: any): unknown {
   if (url.pathname === "/auth/stream-ticket" || url.pathname === "/auth/talk-ticket") return { base: "", ticket: null };
+  // The AI models page checks its draft as it is edited: the draft as a save would store it, and its state.
+  if (url.pathname === "/v1/config/ai-models/draft" && body?.document) {
+    const document = storedDraft(body.document, body.replacements);
+    return { document, state: modelsState(document) };
+  }
   if (/^\/v1\/admin\/pages\/\w+\/preview$/.test(url.pathname)) return { html: "<h1>Privacy policy</h1><p>Muxxy keeps your email address and the goals you write, and nothing else about you.</p>" };
   return undefined;
 }
@@ -687,7 +745,7 @@ export async function serve(page: Page, serving: Serving = {}): Promise<{ asked:
     asked.push(`${request.method()} ${url.pathname}`);
     if (serving.take?.(route, url)) return;
     const read = request.method() === "GET";
-    const found = read ? answer("working", url) : sent(url);
+    const found = read ? answer("working", url) : sent(url, request.postDataJSON());
     if (found === undefined) missing.add(`${request.method()} ${url.pathname}`);
     const body = read && serving.shape ? serving.shape(found) : found;
     await route.fulfill({ status: body === undefined ? 404 : 200, contentType: "application/json", body: JSON.stringify(body ?? { detail: "not stubbed" }) });

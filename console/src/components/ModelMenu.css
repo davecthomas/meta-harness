@@ -15,3 +15,8 @@
 .mh-model-menu-options:not(:has([data-combobox-selected])) [data-combobox-active] .mh-model-menu-detail { color: inherit; }
 /* The option for no model of one's own stands apart from the models under it. */
 .mh-model-menu-options .mh-model-menu-models { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--mantine-color-default-border); }
+/* A long list scrolls inside the menu. */
+.mh-model-menu-options { max-height: min(24rem, 50vh); overflow-y: auto; }
+/* What the closed menu says while no model is picked reads as a prompt, and so does the option that shows more. */
+.mh-model-menu-empty { color: var(--mantine-color-anchor); font-weight: 600; }
+.mh-model-menu-options .mh-model-menu-older { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--mantine-color-default-border); border-radius: 0; color: var(--mantine-color-anchor); font-weight: 600; }

@@ -1,103 +1,51 @@
-.model-settings {
-  overflow-wrap: anywhere;
-  font-size: var(--mantine-font-size-sm);
-}
+/* Configuration, AI models. Each part sizes to the room it has, so the page has no sideways scroll on a phone. */
+.mh-models { overflow-wrap: anywhere; container-type: inline-size; }
+.mh-models :is(.mantine-Group-root, .mantine-Stack-root) > * { min-width: 0; max-width: 100%; }
 
-.model-settings :is(.mantine-Group, .mantine-Stack, .mantine-SimpleGrid) > * {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.model-settings .mantine-ActionIcon-root {
-  flex-shrink: 0;
-  min-width: 24px;
-  min-height: 24px;
-}
-
-.model-settings .mantine-Code-root { white-space: normal; }
-.model-description :is(a, button) { min-height: 24px; }
-@media (pointer: coarse), (max-width: 40rem) {
-  .model-description.mantine-Text-root { font-size: var(--mantine-font-size-sm); }
-  .model-description :is(a, button) { min-height: 44px; min-width: 44px; }
-}
-.model-picker [data-choice]:is(:hover, :focus-visible, [aria-pressed="true"]) {
-  background: var(--mantine-color-default-hover);
-}
-.model-settings .mantine-NativeSelect-input { text-overflow: ellipsis; }
-.model-settings .classifier-fields { display: grid; grid-template-columns: 1fr; }
-@container (min-width: 48rem) {
-  .model-settings .classifier-fields { grid-template-columns: 16rem minmax(0, 1fr); }
-}
-.model-section { container-type: inline-size; scroll-margin-top: 6rem; }
-
-.unavailable-provider {
-  background: light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-6));
-  color: light-dark(var(--mantine-color-gray-7), var(--mantine-color-dark-1));
-}
-.unavailable-provider .mantine-UnstyledButton-root { color: inherit; }
-.unavailable-provider a {
-  display: inline-block;
-  min-height: 24px;
-  color: light-dark(var(--mantine-color-indigo-8), var(--mantine-color-indigo-3));
-}
-@media (pointer: coarse), (max-width: 40rem) {
-  .model-help.mantine-ActionIcon-root,
-  .unavailable-provider a {
-    min-width: 44px;
-    min-height: 44px;
-  }
-  .unavailable-provider a { display: inline-flex; align-items: center; gap: 4px; }
-}
-
-.model-block + .model-block,
-.replacement-head + .model-block,
-.model-row {
+/* The panel of what can be replaced: a row for each model, with its places beside it and its button at the end. */
+.mh-offers { border-color: var(--mantine-color-blue-filled); scroll-margin-top: 6rem; overflow: hidden; }
+.mh-offers-head { background: var(--mantine-color-blue-light); }
+.mh-offer {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--mantine-spacing-md);
+  padding: var(--mantine-spacing-md);
   border-top: 1px solid var(--mantine-color-default-border);
 }
+.mh-offer-act { display: flex; flex-direction: column; align-items: stretch; gap: var(--mantine-spacing-xs); min-width: 11rem; }
+.mh-offer-wide { grid-column: 1 / -1; }
 
-.replacement-row {
+/* A column for each kind of coding task. */
+.mh-tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); }
+.mh-tier + .mh-tier { border-left: 1px solid var(--mantine-color-default-border); }
+.mh-place-model { padding-block: 2px; }
+
+/* One of Muxxy's own jobs: its name, the models it tries, and the mark that it opens. */
+.mh-job + .mh-job { border-top: 1px solid var(--mantine-color-default-border); }
+.mh-job-head {
   display: grid;
+  grid-template-columns: minmax(0, 16rem) minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--mantine-spacing-sm);
-  padding: var(--mantine-spacing-sm);
+  gap: var(--mantine-spacing-md);
+  width: 100%;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+}
+.mh-job-head:hover { background: var(--mantine-color-default-hover); }
+.mh-job-body { padding: 0 var(--mantine-spacing-md) var(--mantine-spacing-md); max-width: 32rem; }
+.mh-job > .mantine-Alert-root { margin: 0 var(--mantine-spacing-md) var(--mantine-spacing-sm); }
+
+@container (max-width: 40rem) {
+  .mh-offer { grid-template-columns: minmax(0, 1fr); gap: var(--mantine-spacing-sm); }
+  .mh-offers-head > * { flex: 1 1 100%; }
+  .mh-offers-head .mantine-Button-root, .mh-offer-act .mantine-Button-root { width: 100%; }
+  .mh-offer-act { min-width: 0; }
+  .mh-tiers { grid-template-columns: minmax(0, 1fr); }
+  .mh-tier + .mh-tier { border-left: 0; border-top: 1px solid var(--mantine-color-default-border); }
+  .mh-job-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .mh-job-models { grid-column: 1; grid-row: 2; }
 }
 
-.replacement-row { grid-template-columns: 1.1fr .8fr .9fr 1.5fr 1fr; }
-.replacement-row > *, .model-row > * { min-width: 0; }
-.provider-models table { table-layout: fixed; border-inline: none; }
-.provider-models th button { min-height: 24px; }
-.provider-models[data-descriptions] td { vertical-align: top; }
-@container (width > 52rem) {
-  .provider-models th:first-child { width: 34%; }
-  .provider-models th:nth-child(2) { width: 16%; }
-  .provider-models th[aria-sort] { width: 13%; }
-  .provider-models[data-descriptions] th:first-child { width: 25%; }
-  .provider-models[data-descriptions] th:nth-child(2) { width: 27%; }
-  .provider-models[data-descriptions] th:nth-child(3) { width: 12%; }
-  .provider-models[data-descriptions] th[aria-sort] { width: 10%; }
-}
-.replacement-head { background: var(--mantine-color-default-hover); }
-.model-row[data-deprecated] {
-  background: color-mix(in srgb, var(--mantine-color-red-6) 6%, transparent);
-  box-shadow: inset 4px 0 var(--mantine-color-red-6);
-}
-.replacement-head, .model-column { font-weight: 600; }
-.model-column { display: none; }
-
-@container (max-width: 52rem) {
-  .replacement-row { grid-template-columns: 1fr 1fr; }
-  .replacement-head { display: none; }
-  .model-column { display: block; }
-  .replacement-pick { grid-column: 1 / -1; }
-  .replacement-price { grid-column: 2; grid-row: 2; }
-  .provider-models :is(table, thead, tbody) { display: block; }
-  .provider-models tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .provider-models th:nth-last-child(4), .provider-models th:last-child, .model-row > :empty { display: none; }
-  .provider-models:not([data-descriptions]) th:first-child,
-  .model-row td:nth-last-child(n+4), .model-row td:last-child { grid-column: 1 / -1; }
-}
-
-@container (max-width: 29rem) {
-  .replacement-row { grid-template-columns: 1fr; gap: 0.35rem; }
-  .replacement-price { grid-column: auto; grid-row: auto; }
+@media (pointer: coarse), (max-width: 40rem) {
+  .model-help.mantine-ActionIcon-root { min-width: 44px; min-height: 44px; }
 }

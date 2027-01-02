@@ -81,3 +81,51 @@ test("a menu that cannot be changed does not open, and the caller's marks show i
   fireEvent.click(closed);
   expect(screen.queryAllByRole("option", { hidden: true })).toEqual([]);
 });
+
+// A list with an earlier version of one of its models, as a service marks it.
+const VERSIONS: MenuModel[] = [...MODELS, { value: "claude:sonnet-old", listed: { ...text, input_per_1m: "3", output_per_1m: "15" }, older: true }];
+
+test("a model marked older stays out of the list until Show older versions is picked, which picks no model and leaves the list open", async () => {
+  const onChange = menu({ value: "openai-responses:luna", models: VERSIONS });
+
+  fireEvent.click(screen.getByRole("button", { name: "Standard tasks: luna" }));
+  const open = await list();
+  expect(open.getAllByRole("option").map((option) => option.textContent)).toEqual(["luna$0.20 in, $1.20 out", "sonnet$2.00 in, $10.00 out", "opus", "Show older versions"]);
+  fireEvent.click(open.getByRole("option", { name: "Show older versions" }));
+
+  expect(onChange).not.toHaveBeenCalled();
+  expect((await list()).getAllByRole("option").map((option) => option.textContent)).toEqual(["luna$0.20 in, $1.20 out", "sonnet$2.00 in, $10.00 out", "opus", "sonnet-old$3.00 in, $15.00 out"]);
+  fireEvent.click(open.getByRole("option", { name: /^sonnet-old/ }));
+  expect(onChange).toHaveBeenCalledWith("claude:sonnet-old");
+});
+
+test("the older versions show from the start when the model picked is one of them, and a list with none has no such option", async () => {
+  menu({ value: "claude:sonnet-old", models: VERSIONS });
+
+  fireEvent.click(screen.getByRole("button", { name: "Standard tasks: sonnet-old" }));
+  const open = await list();
+  expect(open.getAllByRole("option").map((option) => option.textContent)).toEqual(["luna$0.20 in, $1.20 out", "sonnet$2.00 in, $10.00 out", "opus", "sonnet-old$3.00 in, $15.00 out"]);
+  expect(open.getAllByRole("option", { selected: true }).map((option) => option.textContent)).toEqual(["sonnet-old$3.00 in, $15.00 out"]);
+});
+
+test("a list of older versions alone shows them, with nothing to unfold", async () => {
+  menu({ value: "", models: VERSIONS.filter((model) => model.older), empty: "Add a model" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Standard tasks" }));
+  expect((await list()).getAllByRole("option").map((option) => option.textContent)).toEqual(["sonnet-old$3.00 in, $15.00 out"]);
+});
+
+test("with no model picked and no option for none, the closed menu says what the caller gives it to say", () => {
+  menu({ empty: "Add a model" });
+
+  expect(screen.getByRole("button", { name: "Standard tasks" }).textContent).toBe("Add a model");
+});
+
+test("a caller opens the list for the person, and is told when it closes", async () => {
+  const onOpened = vi.fn();
+  menu({ opened: true, onOpened });
+
+  // The list is open with no press on the menu.
+  fireEvent.click((await list()).getByRole("option", { name: /^luna/ }));
+  expect(onOpened).toHaveBeenCalledWith(false);
+});

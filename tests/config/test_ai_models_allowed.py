@@ -3,12 +3,9 @@
 """What stops a save of the AI models: each model is checked in the place that uses it, and the stored `allowed`
 list decides nothing. The words of each reason are the ones the console shown before this release places."""
 
-import json
-import re
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
@@ -16,10 +13,7 @@ from meta_harness.config import ai_models, catalog
 
 from .test_ai_models import OTHERS, made
 
-pytestmark = [pytest.mark.console_source, pytest.mark.usefixtures("model_catalog")]
-
-# The console places a refused save's reason by the service's words (reasonTarget).
-STAGING = Path(__file__).parents[2] / "console/src/features/config/staging.ts"
+pytestmark = pytest.mark.usefixtures("model_catalog")
 
 
 def said(document: dict, before: ai_models.Snapshot | None = None, **how: bool) -> list[str]:
@@ -341,19 +335,6 @@ def test_the_page_tells_which_models_fit_each_job(model_catalog: catalog.Catalog
     assert jobs["talk"] and not jobs["talk"] & (jobs["plan"] | jobs["similar_goals"])
 
 
-def _console(name: str) -> str:
-    """The value of a constant in the console's staging.ts, as written there."""
-    found = re.search(rf"^const {name}\b[^=]*= (.*?);$", STAGING.read_text(encoding="utf-8"), re.M | re.S)
-    assert found, f"staging.ts has no {name}"
-    return found.group(1)
-
-
-def test_the_console_names_the_classifiers_and_every_job_as_the_service_does():
-    assert _console("CLASSIFIERS") == '"the classifiers"'
-    jobs = re.findall(r'\["(\w+)", "([^"]+)"\]', _console("JOBS"))
-    assert jobs == [(job.key, job.name) for job in ai_models.JOBS]
-
-
 def test_a_version_whose_only_fault_is_a_missing_reviewer_saves():
     """A tier's model that no other model of its provider reviews stops no save. `warnings` says it when a person
     is left without reviews (tests/config/test_ai_models_state.py)."""
@@ -458,27 +439,3 @@ def test_a_changed_use_waits_for_the_gateways_first_list():
     document["jobs"]["size"]["models"] = []
 
     assert ai_models.check(document, OTHERS, before) == [ai_models.Problem("", ai_models.NO_LIST)]
-
-
-# The console's word for what follows a tier's model in a reason about one part of it, with a model that breaks
-# that part.
-PARTS = {
-    "NAMES_PROFILE": "harness:pi-gone/claude:claude-sonnet-5-5",
-    "NAMES_ENGINE": "harness:pi-lean/openai:gpt-6-sol",
-}
-
-
-@pytest.mark.parametrize("constant", PARTS)
-def test_the_console_reads_a_tier_models_profile_and_engine_reasons_as_the_service_words_them(constant):
-    """A reason about one model of a tier goes beside that model's profile or engine, found by the words after the
-    model (reasonTarget in staging.ts)."""
-    model = PARTS[constant]
-    document = made()
-    document["router"]["tiers"][0]["models"] = [model]
-    about = f"tier standard: {model} "
-
-    reasons = [r.removeprefix(about) for r in said(document) if r.startswith(about)]
-
-    assert reasons, f"no reason about {model}"
-    for reason in reasons:
-        assert reason.startswith(json.loads(_console(constant))), reason

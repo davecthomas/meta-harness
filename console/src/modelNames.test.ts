@@ -3,12 +3,17 @@ import { expect, test } from "vitest";
 
 // Outside Configuration a person reads a model by its name alone, which display.ts writes (modelName). They never
 // read the harness profile it runs on, nor the pair the records name it by, harness:<profile>/<engine>:<model>. This
-// test fails a file that reads a pair's parts itself, and one that writes the word "profile" where a person reads it.
+// test fails a file that reads or writes a pair's parts itself, and one outside Configuration that writes the word
+// "profile" where a person reads it.
 
 const sources = import.meta.glob("/src/**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
-// Configuration's own pages show the profiles, and display.ts holds the one function that reads a pair.
-const MAY = /^features\/config\/|^display\.ts$/;
+// The files that read or write a pair's parts. This list never grows: display.ts holds the one function that reads
+// a pair, and the service writes each one (config/ai_models.py `pairs`). Configuration's pages send a tier's one
+// profile and its models alone.
+const READS_PAIR = ["display.ts"];
+// Configuration's own pages show the profiles.
+const SHOWS_PROFILES = /^features\/config\/|^display\.ts$/;
 // The tests, and the worlds only they draw, hold pairs as the services send them.
 const FIXTURES = /\.test\.|(^|\/)test[A-Z]\w*\.tsx?$/;
 
@@ -42,17 +47,42 @@ function offenders(file: string, source: string): string[] {
 
 const scanned = Object.entries(sources)
   .map(([path, text]) => [path.replace("/src/", ""), text] as const)
-  .filter(([file]) => !MAY.test(file) && !FIXTURES.test(file));
+  .filter(([file]) => !FIXTURES.test(file));
 
-test("outside Configuration, no file reads a pair's parts itself or writes a harness profile for a person", () => {
-  const found = scanned.flatMap(([file, text]) => offenders(file, text)).filter((line) => !(line.endsWith("writes profile") && line.split(":")[0] in WRITES_PROFILE));
-  expect(found, "name the model with modelName of display.ts, and link to Configuration with ConfigLink").toEqual([]);
+// What of a file fails it: a pair read or written anywhere but in the files listed, and "profile" written outside
+// Configuration by a file the list does not name.
+function failing(file: string, source: string): string[] {
+  return offenders(file, source).filter((line) => (line.endsWith("reads a pair") ? !READS_PAIR.includes(file) : !SHOWS_PROFILES.test(file) && !(file in WRITES_PROFILE)));
+}
+
+test("no file reads or writes a pair's parts itself, and none outside Configuration writes a harness profile for a person", () => {
+  const found = scanned.flatMap(([file, text]) => failing(file, text));
+  expect(found, "name the model with modelName of display.ts, link to Configuration with ConfigLink, and send a tier's profile and its models apart").toEqual([]);
 });
 
 test("each file listed as writing profile still does, and the list holds no other", () => {
-  const writes = new Set(scanned.flatMap(([file, text]) => offenders(file, text)).filter((line) => line.endsWith("writes profile")).map((line) => line.split(":")[0]));
+  const writes = new Set(scanned.filter(([file]) => !SHOWS_PROFILES.test(file)).flatMap(([file, text]) => offenders(file, text)).filter((line) => line.endsWith("writes profile")).map((line) => line.split(":")[0]));
   expect(Object.keys(WRITES_PROFILE).filter((file) => !writes.has(file)), "take the file off the list").toEqual([]);
   expect(Object.keys(WRITES_PROFILE).length).toBeLessThanOrEqual(4);
+});
+
+test("each file listed as reading a pair still does, and the list holds no other", () => {
+  const reads = new Set(scanned.flatMap(([file, text]) => offenders(file, text)).filter((line) => line.endsWith("reads a pair")).map((line) => line.split(":")[0]));
+  expect(READS_PAIR.filter((file) => !reads.has(file)), "take the file off the list").toEqual([]);
+  expect(READS_PAIR.length).toBeLessThanOrEqual(1);
+});
+
+// Configuration shows the profiles, and reads no pair: a tier goes to the service with its one profile and its models
+// alone, and comes back as places (features/config/modelsDraft.ts).
+test("a Configuration file may name a profile, and fails like any other when it splits or writes a pair", () => {
+  const source = [
+    "const a = <Text>Tools and limits: the profile {place.profile}</Text>;",
+    'const b = candidate.replace(/^harness:/, "").split("/");',
+    "const c = `harness:${profile}/${model}`;",
+  ].join("\n");
+  expect(failing("features/config/TiersView.tsx", source)).toEqual(["features/config/TiersView.tsx:2 reads a pair", "features/config/TiersView.tsx:3 reads a pair"]);
+  expect(failing("features/tasks/Attempts.tsx", source)).toHaveLength(3);
+  expect(failing("display.ts", source)).toEqual([]);
 });
 
 test("the scan finds each way a file reads a pair or writes a profile, and leaves a comment and a model's name alone", () => {

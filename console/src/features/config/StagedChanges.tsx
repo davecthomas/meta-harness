@@ -12,7 +12,7 @@ import { Notice } from "../../components/Notice";
 
 // The bar above a kind's view while changes are staged: how many, against which version, and the way to
 // drop them or to review and save them as the next version.
-export function StagedBar(props: { count: number; version: number; onEdit: () => void; onDiscard: () => void; onReview: () => void; help?: ReactNode }) {
+export function StagedBar(props: { count: number; version: number; onEdit: () => void; onDiscard: () => void; onReview: () => void }) {
   return (
     // Stays in view while the page scrolls, under the header: an edit far down the page is still plainly unsaved.
     <Paper withBorder p="sm" mb="md" data-testid="staged-bar" style={{ borderColor: "var(--mantine-color-yellow-5)", position: "sticky", top: 64, zIndex: 5, background: "var(--mantine-color-body)" }}>
@@ -27,7 +27,6 @@ export function StagedBar(props: { count: number; version: number; onEdit: () =>
           <Button size="xs" variant="default" onClick={props.onEdit}>Edit draft JSON</Button>
           <Button size="xs" variant="default" leftSection={<IconTrash size={14} />} onClick={props.onDiscard}>Discard</Button>
           <Button size="xs" leftSection={<IconDeviceFloppy size={14} />} onClick={props.onReview}>Review and save</Button>
-          {props.help}
         </Group>
       </Group>
     </Paper>
@@ -61,12 +60,19 @@ export function ReviewDialog(props: {
   onSave: (run: Run) => Promise<unknown>;
   // Why the service refused the save, when it did: shown here, with the dialog still open on the changes.
   reasons?: string[];
-  blocked?: string;
-  help?: ReactNode;
+  // Each change in words, from a view whose service says them. Left out, the two documents are compared.
+  changes?: string[];
+  // What the service says would stop a save of this draft, checked before any save. Save is offered only with none.
+  problems?: string[];
+  // Whether the draft is being checked now.
+  checking?: boolean;
+  // What else the view says of the draft, such as a warning with its fix, above the note.
+  notes?: ReactNode;
 }) {
   const [json, setJson] = useState<"changes" | "draft" | null>(null);
   const saving = useAction();
-  const changes = describeChanges(props.before, props.after);
+  const changes = props.changes ?? describeChanges(props.before, props.after);
+  const stopped = (props.problems ?? []).length > 0;
   const draft = json ? JSON.stringify(props.after, null, 2) : "";
   const lines = useMemo(() => (json === "changes" ? changedLines(JSON.stringify(props.before, null, 2), draft) : []), [json, props.before, draft]);
   return (
@@ -101,14 +107,20 @@ export function ReviewDialog(props: {
             </ScrollArea.Autosize>
           </Stack>
         )}
+        {props.notes}
         <TextInput label="Note" description="Shown in the version history." value={props.note} onChange={(e) => props.onNote(e.currentTarget.value)} />
-        {props.blocked && <Notice tone="warning">{props.blocked}</Notice>}
+        {stopped && (
+          <Notice tone="error" title="Fix these before you save" data-testid="review-problems">
+            <List size="sm" spacing={4}>{props.problems!.map((problem) => <List.Item key={problem}>{problem}</List.Item>)}</List>
+          </Notice>
+        )}
         <Group justify="flex-end" align="flex-start">
           <Button variant="default" disabled={saving.busy} onClick={props.onClose}>Back to editing</Button>
-          <ActionButton action={saving} disabled={!!props.blocked} leftSection={<IconDeviceFloppy size={16} />} doing="Saving…" run={props.onSave}>
-            Save as version {number(props.version + 1)}
-          </ActionButton>
-          {props.help}
+          {!stopped && (
+            <ActionButton action={saving} disabled={props.checking} leftSection={<IconDeviceFloppy size={16} />} doing="Saving…" run={props.onSave}>
+              Save as version {number(props.version + 1)}
+            </ActionButton>
+          )}
         </Group>
       </Stack>
     </Modal>
@@ -122,11 +134,12 @@ export function JsonDialog(props: {
   // Why a parsed document can't be staged; empty when it can.
   check: (document: Record<string, any>) => string[];
   onClose: () => void;
-  onApply: (document: Record<string, any>) => void;
+  // Stages the document. A view whose service checks a draft first answers once it has, and throws why it could not.
+  onApply: (document: Record<string, any>) => void | Promise<void>;
 }) {
   const [text, setText] = useState(JSON.stringify(props.document, null, 2));
   const [error, setError] = useState<string | null>(null);
-  function apply() {
+  async function apply() {
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -143,7 +156,7 @@ export function JsonDialog(props: {
       setError(`Not applied: ${problems.join("; ")}. Fix the JSON and press Apply again.`);
       return;
     }
-    props.onApply(parsed as Record<string, any>);
+    await props.onApply(parsed as Record<string, any>);
     props.onClose();
   }
   return (
@@ -166,7 +179,7 @@ export function JsonDialog(props: {
         />
         <Group justify="flex-end">
           <Button variant="default" onClick={props.onClose}>Cancel</Button>
-          <Button onClick={apply}>Apply</Button>
+          <ActionButton doing="Checking…" run={apply}>Apply</ActionButton>
         </Group>
       </Stack>
     </Modal>

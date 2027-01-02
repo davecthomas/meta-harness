@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Combobox, InputBase, useCombobox } from "@mantine/core";
 import { modelName, modelPrice, type PricedModel } from "../display";
 import "./ModelMenu.css";
@@ -8,6 +8,8 @@ import "./ModelMenu.css";
 export interface MenuModel {
   value: string;
   listed?: PricedModel;
+  // An earlier version of a model the list also holds. The menu folds these under "Show older versions".
+  older?: boolean;
 }
 
 // The option for no model of one's own, such as "Muxxy's choice": its words, and the model it stands for now.
@@ -18,6 +20,8 @@ export interface MenuDefault {
 
 // The value of the option for no model of one's own, inside the list, where an option's value cannot be empty.
 const DEFAULT = "default:";
+// The value of the option that shows the older versions. Picking it picks no model, and the list stays open.
+const OLDER = "older:";
 
 const priceOf = (model: MenuModel) => (model.listed ? modelPrice(model.listed) : "");
 
@@ -34,33 +38,47 @@ function Line({ name, detail }: { name: string; detail: string }) {
 // The one menu a model is picked from. Closed, it shows the model's name and its price under it. Open, it lists each
 // model with its price on the right, in the order given. With `first`, an option for no model of one's own leads the
 // list, names the model it stands for, and is what the menu shows for a value the list lacks. Picking that option
-// gives "". The menu saves nothing itself: the caller's control does (InlineField's menu kind).
-export function ModelMenu({ label, value, models, first, onChange, disabled, marks }: {
+// gives "". Models marked `older` stay out of the list until the person picks "Show older versions", unless the model
+// picked now is one of them or the list holds nothing else. The menu saves nothing itself: the caller's control does
+// (InlineField's menu kind).
+export function ModelMenu({ label, value, models, first, empty, onChange, disabled, marks, opened, onOpened }: {
   // Names the menu for a screen reader, which reads the model picked after it.
   label: string;
   value: string;
   models: MenuModel[];
   first?: MenuDefault;
+  // What the closed menu says while no model is picked and it has no `first`, such as "Add a model".
+  empty?: string;
   onChange: (value: string) => void;
   disabled?: boolean;
   // What the caller's control shows of a save, at the menu's right: that it is going, or that it is done.
   marks?: ReactNode;
+  // Whether the list is open, for a caller that opens it for the person, with what it does when that changes. Left
+  // out, the menu opens and closes by itself.
+  opened?: boolean;
+  onOpened?: (opened: boolean) => void;
 }) {
   const combobox = useCombobox({
+    opened,
+    onOpenedChange: onOpened,
     onDropdownClose: () => combobox.resetSelectedOption(),
     // The arrow keys move from the option picked now, which the open list shows filled (ModelMenu.css).
     onDropdownOpen: () => combobox.updateSelectedOptionIndex("active"),
   });
   const picked = models.find((model) => model.value === value) ?? (first || !value ? null : { value });
+  const [asked, setAsked] = useState(false);
+  const older = asked || !!models.find((model) => model.value === value)?.older || models.every((model) => model.older);
+  const listed = older ? models : models.filter((model) => !model.older);
   const stands = first?.model ?? null;
   const shown = picked
     ? { name: modelName(picked.value), under: priceOf(picked) }
-    : { name: first?.label ?? "", under: stands ? [modelName(stands.value), priceOf(stands)].filter(Boolean).join(", ") : "" };
+    : { name: first?.label ?? empty ?? "", under: stands ? [modelName(stands.value), priceOf(stands)].filter(Boolean).join(", ") : "" };
   return (
     <Combobox
       store={combobox}
       disabled={disabled}
       onOptionSubmit={(next) => {
+        if (next === OLDER) return setAsked(true);
         combobox.closeDropdown();
         onChange(next === DEFAULT ? "" : next);
       }}
@@ -72,7 +90,7 @@ export function ModelMenu({ label, value, models, first, onChange, disabled, mar
           pointer
           multiline
           disabled={disabled}
-          aria-label={`${label}: ${shown.name}`}
+          aria-label={picked || first ? `${label}: ${shown.name}` : label}
           className="mh-model-menu"
           rightSection={<Combobox.Chevron />}
           rightSectionPointerEvents="none"
@@ -80,7 +98,7 @@ export function ModelMenu({ label, value, models, first, onChange, disabled, mar
         >
           <span className="mh-model-menu-line">
             <span className="mh-model-menu-shown">
-              <span className="mh-model-menu-name">{shown.name}</span>
+              <span className={picked || first ? "mh-model-menu-name" : "mh-model-menu-empty"}>{shown.name}</span>
               {shown.under && <span className="mh-model-menu-detail">{shown.under}</span>}
             </span>
             {marks && <span className="mh-model-menu-marks">{marks}</span>}
@@ -95,12 +113,15 @@ export function ModelMenu({ label, value, models, first, onChange, disabled, mar
             </Combobox.Option>
           )}
           <Combobox.Group className={first ? "mh-model-menu-models" : undefined}>
-            {models.map((model) => (
+            {listed.map((model) => (
               <Combobox.Option key={model.value} value={model.value} active={model.value === picked?.value} aria-selected={model.value === picked?.value}>
                 <Line name={modelName(model.value)} detail={priceOf(model)} />
               </Combobox.Option>
             ))}
           </Combobox.Group>
+          {!older && listed.length < models.length && (
+            <Combobox.Option value={OLDER} aria-selected={false} className="mh-model-menu-older">Show older versions</Combobox.Option>
+          )}
         </Combobox.Options>
       </Combobox.Dropdown>
     </Combobox>
