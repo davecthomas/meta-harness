@@ -153,7 +153,10 @@ def test_only_an_admin_lists_a_repository(monkeypatch, client):
 
     for role, told in (
         ("user", "pat@example.com cannot see this. Only a sysadmin can see it. Ask a sysadmin."),
-        ("muxxy_dev", "pat@example.com can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin."),
+        (
+            "muxxy_dev",
+            "pat@example.com can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin.",
+        ),
     ):
         response = client.get(
             "/v1/config/skills/source",

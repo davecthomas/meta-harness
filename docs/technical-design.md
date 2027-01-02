@@ -4789,7 +4789,9 @@ closes the task. Closing it without a merge cancels the task.
   as System health's issues do, since a log message can hold a token. If the policy can't be read, Muxxy uses
   the last value it read. If it never read one, redaction is on. Muxxy logs each credential's type, never its value.
   It doesn't redact personal data (`outbound/credentials.py`).
-- **Provenance:** posts, except titles, and code-host commits record where they came from. Run records use only
+- **Provenance:** posts, except titles, and code-host commits record where they came from. Each names the run's
+  model alone (`display.model_name`), as a pull request's description, a review and a file header do. The event
+  record keeps the model with its harness profile. Run records use only
   control-plane data (`run_service/provenance.py`, `run_service/run_provenance.py`). File headers, on Configuration's
   Advanced tab (`file_headers`), turns the header line on a run's new files on or off, and File header text
   (`file_header_text`) is its words, with `$run_id` and `$candidate`. Their defaults are `config/provenance.json`'s

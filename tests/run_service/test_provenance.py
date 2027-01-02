@@ -21,12 +21,38 @@ def test_a_line_names_the_version_and_kind_then_each_known_field_and_reads_back(
 
     line = provenance.line(signed)
 
-    assert (
-        line == "Provenance: meta-harness 1.2.3; kind review; task t-12; model harness:pi-review/claude:opus; round 2"
-    )
+    # The line names the model alone: a reader knows no harness profile.
+    assert line == "Provenance: meta-harness 1.2.3; kind review; task t-12; model opus; round 2"
     assert provenance.parse(f"Looks good.\n\n{line}") == [
-        {"version": "1.2.3", "kind": "review", "task": "t-12", "model": "harness:pi-review/claude:opus", "round": "2"}
+        {"version": "1.2.3", "kind": "review", "task": "t-12", "model": "opus", "round": "2"}
     ]
+    # The event record keeps the pair, which tools read.
+    assert provenance.payload(signed)["model"] == "harness:pi-review/claude:opus"
+
+
+def test_a_line_and_a_trailer_written_with_the_full_pair_are_still_read():
+    """Posts and commits from before the line named the model alone carry the pair, and pull requests open now
+    still do."""
+    old = "Provenance: meta-harness 1.2.3; kind pull_request; task t-12; run t-12:run-1; model harness:pi-lean/x:y"
+    description = f"Fix save\n\n## Summary\n\nSaved once.\n{provenance.summary_end('t-12:run-1')}\n\n{old}"
+
+    assert provenance.parse(old) == [
+        {
+            "version": "1.2.3",
+            "kind": "pull_request",
+            "task": "t-12",
+            "run": "t-12:run-1",
+            "model": "harness:pi-lean/x:y",
+        }
+    ]
+    assert provenance.opening(description) == provenance.parse(old)[0], "the run that opened it is still known"
+    assert provenance.parse_trailers("Fix\n\nMeta-Harness-Task: t-12\nMeta-Harness-Model: harness:pi-lean/x:y") == {
+        "task": "t-12",
+        "model": "harness:pi-lean/x:y",
+    }
+    # A post stamped again replaces the old line with the new one, whichever form the old one has.
+    again = provenance.stamp(f"Body.\n\n{old}", Provenance(PULL_REQUEST, model="harness:pi-lean/x:y", version="2"))
+    assert again == "Body.\n\nProvenance: meta-harness 2; kind pull_request; model y"
 
 
 def test_a_field_cannot_break_the_line_or_add_a_field_of_its_own():
@@ -61,7 +87,7 @@ def test_a_commit_carries_git_trailers_after_its_version_line_and_git_reads_them
 
     assert message.endswith(
         "\n\nVersion: fix\nMeta-Harness-Version: 1.2.3\nMeta-Harness-Task: t-1\n"
-        "Meta-Harness-Run: run-task-t-1:run-1\nMeta-Harness-Model: harness:pi-lean/x:y"
+        "Meta-Harness-Run: run-task-t-1:run-1\nMeta-Harness-Model: y"
     )
     parsed = subprocess.run(
         ["git", "interpret-trailers", "--parse"], input=message, capture_output=True, text=True, check=True
@@ -72,7 +98,7 @@ def test_a_commit_carries_git_trailers_after_its_version_line_and_git_reads_them
         "version": "1.2.3",
         "task": "t-1",
         "run": "run-task-t-1:run-1",
-        "model": "harness:pi-lean/x:y",
+        "model": "y",
     }
 
 
@@ -177,22 +203,29 @@ async def test_a_published_pull_request_and_its_commit_say_which_task_run_and_mo
     result = await ActivityEnvironment().run(activities.publish, request)
 
     [said] = provenance.parse(seen["body"])
-    assert seen["body"].rstrip().endswith(provenance.line(Provenance(**said)))
+    signed = Provenance(PULL_REQUEST, task="t-1", run="run-task-t-1:run-1", model="harness:pi-lean/x:y")
+    assert seen["body"].rstrip().endswith(provenance.line(signed))
     assert (said["kind"], said["task"], said["run"], said["model"]) == (
         "pull_request",
         "t-1",
         "run-task-t-1:run-1",
-        "harness:pi-lean/x:y",
+        "y",
     )
     assert "Closes owner/repo#9" in seen["body"], "the description keeps its own lines"
+    assert "- Model: `y`" in seen["body"]
     assert provenance.parse_trailers(seen["message"]) == {
         "version": meta_harness.__version__,
         "task": "t-1",
         "run": "run-task-t-1:run-1",
-        "model": "harness:pi-lean/x:y",
+        "model": "y",
     }
-    assert seen["message"].startswith("[#9] Fix save\n\nRun run-task-t-1:run-1 on harness:pi-lean/x:y.")
-    assert result.provenance == said, "pull_request_opened carries what the description says"
+    assert seen["message"].startswith("[#9] Fix save\n\nRun run-task-t-1:run-1 on y.")
+    # The description and the commit name the model alone, and no harness profile.
+    for text in (seen["body"], seen["message"]):
+        assert "harness:" not in text and "pi-lean" not in text
+    assert result.provenance == {**said, "model": "harness:pi-lean/x:y"}, (
+        "pull_request_opened carries what the description says, with the pair the record keeps"
+    )
 
 
 async def test_a_fix_rounds_section_names_its_round(monkeypatch, emitted):
@@ -241,6 +274,9 @@ async def test_a_posted_review_and_its_event_say_which_reviewer_and_round(github
     await ActivityEnvironment().run(activities.post_review, request)
 
     [said] = provenance.parse(calls[0]["body"])
-    assert (said["kind"], said["task"], said["model"], said["round"]) == ("review", "t-1", "harness:pi-review/x:y", "2")
+    assert (said["kind"], said["task"], said["model"], said["round"]) == ("review", "t-1", "y", "2")
+    # The review names its reviewer's model alone, and no harness profile.
+    assert calls[0]["body"].startswith("**Muxxy review, round 2**: `approve`, by `y`")
+    assert "harness:" not in calls[0]["body"] and "pi-review" not in calls[0]["body"]
     [reviewed] = [p for k, p in emitted if k == "pull_request_reviewed"]
-    assert reviewed["provenance"] == said
+    assert reviewed["provenance"] == {**said, "model": "harness:pi-review/x:y"}, "the event record keeps the pair"

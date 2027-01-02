@@ -153,7 +153,7 @@ async def test_a_fix_run_pushed_to_an_open_pull_request_adds_its_provenance_once
     assert text.count("## Run for fix round 1 (t-1:run-3)\n") == 1
     section = text.split("## Run for fix round 1 (t-1:run-3)\n", 1)[1]
     assert "- Run: `t-1:run-3`" in section
-    assert "- Harness profile and model: `harness:a/b:c`" in section
+    assert "- Model: `c`" in section and "harness:" not in section
     assert "- Follows run: `t-1:run-2`" in section
     assert "- Task: `t-1`" in section and "- Goal: `g-1`" in section
 
@@ -275,14 +275,20 @@ def test_the_pull_request_and_its_commit_carry_the_provenance():
         "Meta-Harness-Goal: g-1\n"
         "Meta-Harness-Task: t-1\n"
         "Meta-Harness-Run: t-1:run-1\n"
-        "Meta-Harness-Model: harness:a/b:c"
+        "Meta-Harness-Model: c"
     )
     assert provenance.parse_trailers(message)["goal"] == "g-1"
 
 
 def test_a_run_outside_the_task_api_publishes_as_before():
     request = PublishRequest(
-        run_id="r:run-1", repo="owner/repo", ticket="", title="T", candidate="c", summary=None, spent_usd="0"
+        run_id="r:run-1",
+        repo="owner/repo",
+        ticket="",
+        title="T",
+        candidate="harness:a/b:c",
+        summary=None,
+        spent_usd="0",
     )
     # Without a run record the commit still carries its own provenance, but no issue or goal.
     assert activities._commit_message(request) == (

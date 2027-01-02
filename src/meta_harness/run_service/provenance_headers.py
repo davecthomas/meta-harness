@@ -10,7 +10,8 @@ the header says and which files take one:
 
 - `text` is the header, with `$run_id`, `$task_id`, `$goal_id`, `$candidate`
   and `$repo` filled in (`none` for one the run does not have). It may span
-  lines.
+  lines. `$candidate` is the run's model by its name alone
+  (display.model_name), since a file's reader knows no harness profile.
 - `styles` maps a comment syntax to the file names and extensions written in
   it: one marker (`#`) is a line comment, two (`<!-- -->`) open and close a
   block. A file in no style gets no header: JSON, for one, has no comments.
@@ -39,6 +40,7 @@ from pathlib import Path, PurePosixPath
 from string import Template
 from typing import Any
 
+from meta_harness import display
 from meta_harness.run_service.paths import REPO_ROOT
 
 CONFIG_PATH = REPO_ROOT / "config" / "provenance.json"
@@ -60,6 +62,7 @@ class Context:
     """What a header may name about the run that created the file."""
 
     run_id: str
+    # The run's pair, harness:<profile>/<engine>:<model>. A header names its model alone (`render`).
     candidate: str
     task_id: str = ""
     goal_id: str = ""
@@ -169,6 +172,8 @@ def render(context: Context, config: dict[str, Any] | None = None) -> str:
     else:
         text = config["text"]
     values = {key: getattr(context, key) or MISSING for key in PLACEHOLDERS}
+    if context.candidate:
+        values["candidate"] = display.model_name(context.candidate)
     return Template(text).substitute(values).strip()
 
 
