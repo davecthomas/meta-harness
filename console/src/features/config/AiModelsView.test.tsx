@@ -431,6 +431,31 @@ test("More settings adds a tier, renames one with the default tier it names, and
   await waitFor(() => expect(fake.drafts[fake.drafts.length - 1].document.router.classifier).toEqual({ engine: "openai-decisions", min_confidence: 0.7, fallbacks: [{ engine: "anthropic" }] }));
 });
 
+test("a tier moves later as one change, the ends cannot move past themselves, and the default tier cannot be removed", async () => {
+  const fake = page(fakeModels());
+
+  await moreSettings();
+  const disabled = (name: string) => (screen.getByRole("button", { name }) as HTMLButtonElement).disabled;
+  await screen.findByRole("button", { name: "Move easy earlier" });
+  expect([disabled("Move easy earlier"), disabled("Move standard later"), disabled("Remove standard"), disabled("Remove easy")]).toEqual([true, true, true, false]);
+  fireEvent.click(screen.getByRole("button", { name: "Move easy later" }));
+
+  await screen.findByText("1 change not saved yet");
+  expect(fake.drafts[0].document.router.tiers.map((tier: { name: string }) => tier.name)).toEqual(["standard", "easy"]);
+  // The places follow: the tier tried for harder work is last.
+  await waitFor(() => expect(screen.getAllByTestId(/^place-tier:/).map((box) => box.getAttribute("data-testid"))).toEqual(["place-tier:standard", "place-tier:easy"]));
+  fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
+  expect((await screen.findByTestId("review-changes")).textContent).toBe("Tiers: changed the order");
+});
+
+test("a version with no tier says that no task can run, and where to add one", async () => {
+  page(fakeModels({ document: { ...SAVED, router: { ...SAVED.router, tiers: [], default_tier: undefined } } }));
+
+  expect(await screen.findByText("No tiers yet, so no task can run. Add a tier under More settings.")).toBeTruthy();
+  await moreSettings();
+  expect(await screen.findByRole("button", { name: "Add a tier" })).toBeTruthy();
+});
+
 test("a tier removed under More settings can be put back before the save", async () => {
   page(fakeModels());
 

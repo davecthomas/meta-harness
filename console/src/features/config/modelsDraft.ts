@@ -69,10 +69,18 @@ function settings(document: Doc): Doc {
   return { ...rest, router: { ...router, classifier, tiers } };
 }
 
+// The names of a document's tiers, in their order.
+const tierNames = (document: Doc): string[] => (Array.isArray(document.router?.tiers) ? document.router.tiers.map((tier: Doc) => String(tier?.name)) : []);
+
 // Each change a draft makes to the saved version, in words, one line for each: a place's models and its tools and
 // limits from the two states, and every other setting from the two documents. A renamed tier is the one place each
-// state has that the other lacks.
+// state has that the other lacks. The same tiers in another order are one change, and their settings are then
+// compared tier by tier.
 export function draftChanges(saved: AiModelsState, draft: AiModelsState, before: Doc, after: Doc): string[] {
+  const was = tierNames(before);
+  const now = tierNames(after);
+  const moved = was.join("\n") !== now.join("\n") && [...was].sort().join("\n") === [...now].sort().join("\n");
+  const ordered = moved ? { ...after, router: { ...after.router, tiers: was.map((name) => after.router.tiers.find((tier: Doc) => String(tier?.name) === name)) } } : after;
   const gone = saved.places.filter((place) => !draft.places.some((now) => now.at === place.at));
   const come = draft.places.filter((place) => !saved.places.some((was) => was.at === place.at));
   const lines: string[] = [];
@@ -86,7 +94,7 @@ export function draftChanges(saved: AiModelsState, draft: AiModelsState, before:
     else if (had.join() !== place.models.join()) lines.push(`${place.name}: changed the order`);
     if (was && place.profile && place.profile !== was.profile) lines.push(`${place.name}: Tools and limits changed to ${place.profile}`);
   }
-  return [...lines, ...describeChanges(settings(before), settings(after))];
+  return [...lines, ...(moved ? ["Tiers: changed the order"] : []), ...describeChanges(settings(before), settings(ordered))];
 }
 
 // What the AI models page draws, and how it changes its draft.
