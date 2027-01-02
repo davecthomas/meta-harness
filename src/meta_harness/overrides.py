@@ -23,11 +23,12 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from meta_harness import db, display, user_keys
-from meta_harness.config import ai_models
+from meta_harness.config import ai_models, catalog
 from meta_harness.planner import settings
 
 SIZES = ("small", "medium", "large")
@@ -136,20 +137,41 @@ def models_by_tier(tiers_document: dict[str, Any]) -> dict[str, list[str]]:
     }
 
 
+def _newest_named(model: str, named: Iterable[str]) -> str | None:
+    """The newest version of this model that the tiers name: one on the same engine, so of the same provider, whose
+    name is the same once the version is taken out (catalog.family). None when they name no version of it, and for
+    a name that gives no version to order by. It reads names alone, never the gateway's list."""
+    engine, _, name = model.partition(":")
+    family = catalog.family(name)
+    if family is None:
+        return None
+    versions: dict[tuple[int, ...], str] = {}
+    for other in named:
+        other_engine, _, other_name = other.partition(":")
+        found = catalog.family(other_name) if other_engine == engine else None
+        if found and found[0] == family[0]:
+            versions.setdefault(found[1], other)
+    return versions[max(versions)] if versions else None
+
+
 def picks(tiers_document: dict[str, Any], mine: dict[str, Any] | None = None) -> dict[str, str]:
     """The model this user picked for each kind of task, as <engine>:<model>, by the tier's name: the one place a
     saved pick is read. A tier with no pick is left out, and Muxxy's choice runs it.
 
     A pick is saved as a list of one model. A list of one harness pair, as the checkboxes before the menus saved it,
     is that pair's model. A longer list is no pick: those checkboxes started with the sysadmin's models ticked, so
-    its first model may not be one the person chose. A pick the tiers no longer name is no pick, and neither is one
-    for a tier that is gone."""
+    its first model may not be one the person chose.
+
+    A pick the tiers no longer name reads as the newest version of the same model that any tier does name
+    (`_newest_named`): a sysadmin edited a tier by hand, or went back to an earlier version, and saved no
+    replacement that would have moved the pick. With no version of it in the tiers it is no pick, and neither is
+    one for a tier that is gone."""
     found = current() if mine is None else mine
     saved = (found or {}).get("models") or {}
     if not saved:
         return {}
     by_tier = models_by_tier(tiers_document)
-    named = {model for models in by_tier.values() for model in models}
+    named = dict.fromkeys(model for models in by_tier.values() for model in models)
     picked: dict[str, str] = {}
     for tier in by_tier:
         chosen = saved.get(tier) or []
@@ -157,8 +179,10 @@ def picks(tiers_document: dict[str, Any], mine: dict[str, Any] | None = None) ->
             continue
         value = str(chosen[0])
         model = value if value in named else ai_models.split(value)[1]
-        if model in named:
-            picked[tier] = model
+        # Only a pick the tiers stopped naming is looked up by its family, so a route reads names it already holds.
+        pick = model if model in named else _newest_named(model, named)
+        if pick:
+            picked[tier] = pick
     return picked
 
 

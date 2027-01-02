@@ -1,20 +1,20 @@
 """What follows a saved replacement of AI models (planner/model_swaps.py): each person's own pick of a replaced model
-becomes the new one, and each person with a goal underway that ran on a replaced model gets one notice for the save."""
+becomes the new one, and each person with a goal underway that started a run on a replaced model gets one notice for
+the save."""
 
 import uuid
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from psycopg.types.json import Jsonb
 
 import goal_rows
 from meta_harness import db, display, migrations, overrides, said, work
 from meta_harness.config import store as config_store
+from meta_harness.events import store as event_store
 from meta_harness.planner import actions, model_swaps, notices, settings
-from meta_harness.run_service import routing
+from meta_harness.run_service import routing, run_provenance
 from meta_harness.planner.service import create_app
 from meta_harness.tasks import store as task_store
 
@@ -48,8 +48,10 @@ class Events:
 def migrated() -> None:
     with db.connect() as conn:
         migrations.apply(conn)
-    # Each test starts with nobody's picks, no run on any model and the models the files ship.
+    # Each test starts with nobody's picks, no run that has ended and the models the files ship. A run's start is an
+    # event of its goal's, and each test makes its own goals.
     with db.connect(autocommit=True) as conn:
+        event_store.sync_registry(conn)
         conn.execute("TRUNCATE planner.user_settings, run_service.run, config.active, config.config_version")
     overrides.forget()
     config_store._cache.clear()
@@ -71,8 +73,9 @@ def _saved(person: str) -> dict[str, list[str]]:
         return settings.read(conn, person).overrides.models
 
 
-def _ran(owner: str, model: str, status: str = "active") -> str:
-    """A goal of the owner's with one task that ended a run on the model. Returns the goal's id."""
+def _started(owner: str, model: str, status: str = "active") -> str:
+    """A goal of the owner's with one task whose run started on the model and has not ended: the run service has
+    recorded where the run came from (`run_provenance`), and the run has no row yet. Returns the goal's id."""
     with db.session(DEPLOYMENT, autocommit=True) as conn:
         goal_id = goal_rows.insert(conn, owner, status=status)
         task = task_store.NewTask(
@@ -86,20 +89,15 @@ def _ran(owner: str, model: str, status: str = "active") -> str:
             goal_id=goal_id,
         )
         task_id = task_store.create(conn, "planner", task, internal=True)[0]["id"]
-        conn.execute(
-            "INSERT INTO run_service.run (id, task_id, attempt_no, route_tier, candidate, harness_profile, model, "
-            "decision, detail, spent_usd, ended_at, limits) VALUES (%s, %s, 1, 'standard', %s, 'pi-lean', %s, 'final', "
-            "'', %s, %s, %s)",
-            (
-                f"r-{uuid.uuid4().hex[:10]}",
-                task_id,
-                f"harness:pi-lean/{model}",
-                model,
-                Decimal("1.50"),
-                datetime.now(UTC),
-                Jsonb({}),
-            ),
-        )
+        run_id = f"{task_id}:run-1"
+        origin = run_provenance.TaskOrigin(task_id=task_id, goal_id=goal_id, task_type="bug", repo="o/r")
+        made = run_provenance.build(origin, run_id, "task", f"harness:pi-lean/{model}", "repo-task-v7", "standard")
+        run_provenance.check(made, task_id)
+        started = event_store.NewEvent(
+            uuid.uuid4(), run_provenance.EVENT_TYPE, 1, datetime.now(UTC), "run", run_id=run_id, task_id=task_id,
+            payload=made,
+        )  # fmt: skip
+        event_store.append(conn, [started])
     return goal_id
 
 
@@ -169,13 +167,17 @@ def test_a_moved_pick_is_what_the_persons_next_work_reads() -> None:
     assert overrides.of(ana)["models"] == {"easy": [NEW]}, "what was remembered of it is dropped"
 
 
-def test_a_person_whose_goal_underway_ran_on_a_replaced_model_gets_one_notice_for_the_save() -> None:
+def test_a_person_whose_goal_underway_started_a_run_on_a_replaced_model_gets_one_notice_for_the_save() -> None:
+    """Each run here is still going, the first of its goal. The run service gives a run its row when it ends, so a
+    read of those rows told none of these people."""
     ana, bo, cy = _user("ana"), _user("bo"), _user("cy")
-    _ran(ana, OLD)
-    _ran(ana, LUNA)
-    _ran(ana, "claude:claude-sonnet-5-5")
-    _ran(bo, "claude:claude-sonnet-5-5")
-    _ran(cy, OLD, status="met")
+    _started(ana, OLD)
+    _started(ana, LUNA)
+    _started(ana, "claude:claude-sonnet-5-5")
+    _started(bo, "claude:claude-sonnet-5-5")
+    _started(cy, OLD, status="met")
+    with db.session(DEPLOYMENT, autocommit=True) as conn:
+        assert conn.execute("SELECT count(*) FROM run_service.run").fetchone() == (0,), "no run has ended"
     events = Events()
     swaps = {OLD: NEW, LUNA: NEXT_LUNA, "openai-responses:gpt-6-sol": "openai-responses:gpt-6.1-sol"}
 
@@ -188,7 +190,7 @@ def test_a_person_whose_goal_underway_ran_on_a_replaced_model_gets_one_notice_fo
         "Work that starts next uses claude-opus-5-6 and gpt-6-luna."
     ), "it names each replaced model their goals used, and no other"
     assert notice["celebrate"] is False
-    assert _told(bo) == [], "their goal ran on no replaced model"
+    assert _told(bo) == [], "their goal started a run on no replaced model"
     assert _told(cy) == [], "their goal has ended"
     assert [payload["owner"] for payload, _ in events.of("user_notice_due")] == [ana]
     # Telling of the same saved version again adds no second notice, and the next version is told of.
@@ -202,7 +204,7 @@ def test_the_replace_route_moves_picks_and_tells_people_in_the_same_request(mode
     router), so one press of Replace everywhere saves the version, moves the picks and adds the notices."""
     ana, root = _user("ana"), _user("root")
     _picks(ana, {"easy": [OLD]})
-    _ran(ana, OLD)
+    _started(ana, OLD)
     events = test_planner.Events()
     tracker: Any = FakeTracker()
     tasks: Any = FakeTasks()
