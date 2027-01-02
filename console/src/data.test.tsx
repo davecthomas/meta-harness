@@ -1131,7 +1131,7 @@ test.each<[string, Read<any>, unknown]>([
   ["the connected apps", api.connectedApps(), { connections: [] }],
   ["what Muxxy understood", api.talkLog(), { conversations: [] }],
   ["the model catalog", api.configCatalog(), { read_at: START, models: [{ sunset_date: "2026-11-12" }, { sunset_date: "2026-11-01" }] }],
-  ["the models to replace", api.aiModels(), { jobs: [], to_replace: [{ model: { sunset_date: "2026-11-12" } }] }],
+  ["the models to replace", api.aiModels(), { version: 1, state: { offers: [{ sunset_date: "2026-11-12" }] } }],
 ])("with no event, %s is read once however long its page is open", async (_, described, answer) => {
   const read = await onShow(described, answer);
   await pass(6 * 3_600_000);
@@ -1140,7 +1140,7 @@ test.each<[string, Read<any>, unknown]>([
 
 test.each<[string, Read<any>, unknown]>([
   ["the model catalog", api.configCatalog(), { read_at: START, models: [{ sunset_date: "2026-11-14" }, { sunset_date: "2026-11-12" }, { sunset_date: null }, { sunset_date: "2026-11-01" }] }],
-  ["the models to replace", api.aiModels(), { jobs: [], to_replace: [{ model: { sunset_date: "2026-11-14" } }, { model: { sunset_date: "2026-11-12" } }, { model: { sunset_date: null } }] }],
+  ["the models to replace", api.aiModels(), { version: 1, state: { offers: [{ sunset_date: "2026-11-14" }, { sunset_date: "2026-11-12" }, { sunset_date: null }] } }],
 ])("%s is read once at the start of the UTC day after each sunset date", async (_, described, answer) => {
   const read = await onShow(described, answer);
   await pass(Date.parse("2026-11-13T00:00:00Z") - Date.parse(START));

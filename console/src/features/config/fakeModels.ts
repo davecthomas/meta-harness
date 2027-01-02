@@ -82,6 +82,14 @@ export function placesOf(document: Doc): ModelPlace[] {
   ];
 }
 
+// The state of a version the service finds nothing in: its places alone.
+export function stateOf(document: Doc): AiModelsState {
+  return { places: placesOf(document), problems: [], warnings: [], offers: [], replace_all: {} };
+}
+
+// The first version, as the service serves it.
+export const VERSION = { kind: "ai_models", version: 1, document: SAVED, edited_by: "seed", note: null, origin: "seed", rolled_back_from: null, created_at: CATALOG.read_at };
+
 // The document with each model of a swap replaced, wherever a tier or a job names it.
 function swapped(document: Doc, swap: Record<string, string>): Doc {
   const models = (list: string[] = []) => [...new Set(list.map((name) => swap[name] ?? name))];
@@ -120,14 +128,14 @@ export function fakeModels(given: {
   const state = (document: Doc): AiModelsState => {
     const offers = given.offers?.(document) ?? [];
     return {
-      places: placesOf(document),
+      ...stateOf(document),
       problems: given.problems?.(document) ?? [],
       warnings: given.reader ? [] : (given.warnings?.(document) ?? []),
       offers,
       replace_all: Object.fromEntries(Object.entries(given.replaceAll ?? {}).filter(([old]) => offers.some((offer) => offer.names.includes(old)))),
     };
   };
-  const row = () => ({ kind: "ai_models", version: fake.version, document: fake.document, edited_by: "seed", note: null, origin: fake.version === 1 ? "seed" : "edit", rolled_back_from: null, created_at: CATALOG.read_at });
+  const row = () => ({ ...VERSION, version: fake.version, document: fake.document, ...(fake.version > 1 ? { origin: "edit", edited_by: "dave@example.com", note: fake.saves[fake.saves.length - 1]?.note ?? null } : {}) });
   const fake: FakeModels = {
     version: 1,
     document: given.document ?? SAVED,

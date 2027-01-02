@@ -1,43 +1,5 @@
 import { expect, test } from "vitest";
-import { countChanges, describeChanges, getIn, isChanged, jobReasonTargets, joinCandidate, lineDiff, reasonTarget, setIn, shapeProblems, splitCandidate } from "./staging";
-
-test("a refused save's reason that names a job lands on that job's row", () => {
-  const doc = { router: { tiers: [] }, jobs: { plan: {}, similar_goals: {}, size: {} } };
-  expect(reasonTarget("ai_models", doc, "Plan a goal has no model. Add at least one")).toBe("job:plan");
-  expect(reasonTarget("ai_models", doc, "Size an issue names a model twice. Remove the repeat")).toBe("job:size");
-  expect(reasonTarget("ai_models", doc, "Size an issue uses claude:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:size");
-  expect(reasonTarget("ai_models", doc, "Search goals uses openai:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:similar_goals");
-  expect(reasonTarget("ai_models", doc, "jobs.report is not a job. The jobs are plan")).toBe("job:report");
-  expect(reasonTarget("ai_models", doc, "default_tier is required")).toBe("default_tier");
-});
-
-// The service words the one-provider reviewer reason with the job first (`one_provider` in config/ai_models.py),
-// so it shows on the job it asks the admin to change rather than above the page.
-test("a refused save that finds no second reviewer of a provider lands on Review a pull request", () => {
-  const doc = { router: { tiers: [{ name: "standard", models: ["harness:pi-lean/claude:claude-sonnet-5-5"] }] }, jobs: { pr_review: {} } };
-  const reason = "Review a pull request has no other Anthropic model to review claude:claude-sonnet-5-5. A user with only Anthropic's key gets no review of tier standard's work. Add a second Anthropic model to it";
-  expect(reasonTarget("ai_models", doc, reason)).toBe("job:pr_review");
-});
-
-test("list refusals go under Allowed models and assignment errors stay on their own row", () => {
-  const doc = { router: { tiers: [{ name: "standard", models: ["harness:pi-lean/claude:claude-sonnet-5-5"] }] }, jobs: { plan: {} } };
-  expect(reasonTarget("ai_models", doc, "Muxxy needs at least one embedding model. Leave one on.")).toBe("allowed");
-  expect(reasonTarget("ai_models", doc, "Allowed models: unknown model")).toBe("allowed");
-  expect(reasonTarget("ai_models", doc, "the classifiers use an unknown model")).toBe("classifier");
-  expect(reasonTarget("ai_models", doc, "tier standard: thinking huge is not allowed. Use one of low")).toBe("tier:standard:thinking");
-  expect(reasonTarget("ai_models", doc, "Plan a goal has no model. Add at least one")).toBe("job:plan");
-});
-
-test("job reasons have one target per job", () => {
-  const targets = jobReasonTargets();
-  expect(targets).toContain("job:plan");
-  expect(targets).toContain("job:similar_goals");
-});
-
-test("a candidate splits into its profile and model, and joins back", () => {
-  expect(splitCandidate("harness:pi-lean/openai-responses:gpt-6-sol")).toEqual({ profile: "pi-lean", model: "openai-responses:gpt-6-sol" });
-  expect(joinCandidate("pi-lean", "claude:claude-sonnet-5")).toBe("harness:pi-lean/claude:claude-sonnet-5");
-});
+import { countChanges, describeChanges, getIn, isChanged, lineDiff, reasonTarget, setIn, shapeProblems } from "./staging";
 
 test("the diff marks removed and added lines and keeps the rest", () => {
   expect(lineDiff("a\nb\nc", "a\nB\nc")).toEqual([
@@ -65,17 +27,12 @@ test("changes are counted by value: a list of strings is one, and tiers are comp
   expect(countChanges(before, after)).toBe(3);
 });
 
-test("a refused save's reasons go to the tier, profile, repo or field they name", () => {
-  const tiers = { tiers: [{ name: "standard" }, { name: "standard-plus" }] };
-  expect(reasonTarget("tiers", tiers, "tier standard: a reason about the whole tier")).toBe("tier:standard");
-  expect(reasonTarget("tiers", tiers, "tier standard has no candidates")).toBe("tier:standard:candidates");
-  expect(reasonTarget("tiers", tiers, "tier standard-plus: thinking huge is not one the HTTP Gateway accepts")).toBe("tier:standard-plus:thinking");
-  expect(reasonTarget("tiers", tiers, "default_tier is required: the router needs a tier")).toBe("default_tier");
-  expect(reasonTarget("tiers", tiers, "the router does not parse: bad")).toBeNull();
-  const named = { tiers: [{ name: "standard", models: ["harness:pi-lean/claude:opus", "harness:pi-gone/openai:gpt"] }] };
-  expect(reasonTarget("tiers", named, "tier standard: harness:pi-gone/openai:gpt names the profile pi-gone, which does not exist. Pick a saved profile")).toBe("tier:standard:candidate:1:profile");
-  expect(reasonTarget("tiers", named, "tier standard: harness:pi-gone/openai:gpt names engine openai, which sends ...")).toBe("tier:standard:candidate:1:model");
-  expect(reasonTarget("tiers", named, "tier standard: harness:pi-lean/claude:opus is not harness:<profile>/<engine>:<model>")).toBe("tier:standard:candidate:0");
+test("a refused save's reasons go to the profile, repo or field they name", () => {
+  // AI models places nothing by a reason's words: the service gives each problem with its place (AiModelsView.test.tsx).
+  const models = { router: { tiers: [{ name: "standard" }] }, jobs: { plan: {} } };
+  for (const reason of ["Plan a goal has no model. Add at least one", "tier standard: thinking huge is not allowed", "default_tier is required", "the classifiers use an unknown model"]) {
+    expect(reasonTarget("ai_models", models, reason), reason).toBeNull();
+  }
   expect(reasonTarget("profiles", { profiles: { "pi-lean": {} } }, "pi-lean: max_turns must be a positive number")).toBe("profile:pi-lean:max_turns");
   expect(reasonTarget("profiles", { profiles: { "pi-lean": {} } }, "pi-lean: resources.memory_gb must be a positive number")).toBe("profile:pi-lean:resources.memory_gb");
   expect(reasonTarget("profiles", { profiles: { "pi-lean": {} } }, "pi-lean: unknown tools teleport")).toBe("profile:pi-lean:tools");
@@ -120,21 +77,12 @@ test("a refused save's reason about a task policy switch or the modes lands on i
   expect(reasonTarget("task_policy", {}, "max_parallel 9 is more than the 8 task sandboxes the server can run")).toBe("max_parallel");
 });
 
-test("a pasted list cannot introduce blank allowed models, coding pairs or classifier fallbacks", () => {
-  expect(shapeProblems("ai_models", {
-    allowed: [" "], jobs: {}, router: { tiers: [{ name: "standard", models: ["harness:pi-lean/"] }], classifier: { fallbacks: [{}] } },
-  })).toEqual([
-    "Remove the blank name from Allowed models",
-    "router.classifier.fallbacks: pick an engine or remove the empty fallback",
-    "router.tiers[0].models: pick a coding model for standard or remove the empty entry",
-  ]);
-});
-
 test("shapeProblems names each container a kind's view can't read, and passes a document it can", () => {
-  expect(shapeProblems("ai_models", { allowed: "x", jobs: {}, router: {} })).toEqual(["allowed must be a list of models"]);
-  expect(shapeProblems("tiers", { tiers: [{ name: "standard", models: ["harness:a/b:c"] }], classifier: {} })).toEqual([]);
-  expect(shapeProblems("tiers", { tiers: "standard" })).toEqual(["tiers must be a list"]);
-  expect(shapeProblems("tiers", { tiers: [{ models: "x" }, 3] })).toEqual(["tiers[0] needs a name", "tiers[0].models must be a list of models", "tiers[1] must be an object"]);
+  // AI models: only what the page reads. The service checks the rest of a draft and gives each problem with its place.
+  expect(shapeProblems("ai_models", { jobs: {}, router: { tiers: [{ name: "standard", models: ["claude:a"] }], classifier: {} } })).toEqual([]);
+  expect(shapeProblems("ai_models", { jobs: [], router: "x" })).toEqual(["router must be an object", "jobs must be an object of named entries"]);
+  expect(shapeProblems("ai_models", { router: { tiers: "standard", classifier: 3 } })).toEqual(["router.classifier must be an object", "router.tiers must be a list", "jobs must be an object of named entries"]);
+  expect(shapeProblems("ai_models", { jobs: { plan: 3 }, router: { tiers: [{ models: [] }, 3] } })).toEqual(["router.tiers[0] needs a name", "router.tiers[1] must be an object", "jobs.plan must be an object"]);
   expect(shapeProblems("profiles", { profiles: { lean: { tools: "bash", resources: 2 } } })).toEqual([
     "profiles.lean.tools must be a list of tool names",
     "profiles.lean.resources must be an object",
