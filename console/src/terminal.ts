@@ -1,5 +1,5 @@
 import type { MhEvent } from "./api";
-import { modelName, modelNames, money, moneyText, number, timeWithSeconds } from "./display";
+import { modelName, modelNames, modelsNamed, money, moneyText, number, timeWithSeconds } from "./display";
 import { markdownParts, textOf, type Part } from "./code/parts";
 import { callModel, callParts, fileShown, modelCallText, outputParts, outputText, sent, type OutputText, type Shown } from "./toolCalls";
 import { checksAgainWords, mergedOnApproval, withBaseFailures } from "./features/tasks/path";
@@ -109,15 +109,19 @@ export function filesShown(lines: Line[]): Map<number, Shown> {
   return files;
 }
 
+// A reason a service recorded, as the log shows it: its amounts written as money, and each model named alone. The
+// record names a model by its pair, harness profile included, which nobody outside Configuration reads.
+const recorded = (reason: unknown): string => modelsNamed(moneyText(String(reason ?? "")));
+
 // How one event reads in a terminal, or null for events a terminal leaves out.
 export function describe(e: MhEvent): Line | null {
   const p = e.payload ?? {};
   const line = (kind: LineKind, text: string): Line => ({ position: e.position, kind, text: `${timeWithSeconds(e.time_utc)} ${text}` });
   switch (e.event_type) {
     case "task_created": return line("info", `task created from ${p.external_ref}`);
-    case "task_status_changed": return line("status", `status ${p.from} → ${p.to}${p.reason ? ": " + moneyText(String(p.reason)) : ""}`);
+    case "task_status_changed": return line("status", `status ${p.from} → ${p.to}${p.reason ? ": " + recorded(p.reason) : ""}`);
     case "task_admitted": return line("info", "admitted by the scheduler");
-    case "task_held": return line("warn", `held: ${moneyText(String(p.reason ?? ""))}`);
+    case "task_held": return line("warn", `held: ${recorded(p.reason)}`);
     case "task_routed": return line("info", `routed to tier ${p.tier} (${p.method}): ${modelNames(p.candidates ?? [])}`);
     case "run_prompt": return { ...line("info", `prompt (${p.template})`), detail: String(p.prompt ?? ""), detailParts: markdownParts(String(p.prompt ?? "")) };
     case "run_guidance": {
@@ -145,7 +149,7 @@ export function describe(e: MhEvent): Line | null {
     case "plan_updated": return line("info", `plan: ${(p.steps ?? []).map((s: { step: string; status: string }) => `${s.status === "done" ? "[x]" : s.status === "in_progress" ? "[>]" : "[ ]"} ${s.step}`).join("  ")}`);
     // A turn's words, unless model_text already showed them as they came.
     case "turn_finished": return p.text && !p.text_shown ? lineOf(e, "text", markdownParts(sent(p.text).text)) : null;
-    case "run_finished": return line(p.status === "FINISHED" ? "status" : "error", `run ${p.status} (${p.end_reason ?? ""})${p.error ? ": " + p.error : ""}`);
+    case "run_finished": return line(p.status === "FINISHED" ? "status" : "error", `run ${p.status} (${p.end_reason ?? ""})${p.error ? ": " + modelsNamed(String(p.error)) : ""}`);
     // A wait for the code host's checks prints nothing while it lasts, so its start and its end are said.
     case "attempt_finished": {
       const pushed = p.tier === "fix" && p.decision === "finished" ? ". Its changes go to the pull request, and the code host's checks run on them: several minutes with nothing to print" : "";
@@ -169,9 +173,9 @@ export function describe(e: MhEvent): Line | null {
     case "merged_on_approval": return line("status", mergedOnApproval(p));
     case "merge_checks": return line(p.state === "failed" ? "error" : "status", `merge commit's checks ${p.state}${checksFound(p as MergeChecksPayload)}`);
     case "shipped_version": return line("status", `shipped in ${p.version}: ${p.url}`);
-    case "task_cancel_requested": return line("warn", `cancel requested: ${p.reason}`);
-    case "budget_hold": return line("warn", `held for budget: ${moneyText(String(p.reason ?? ""))}`);
-    case "review_hold": return line("warn", `review held for an operator: ${p.reason}`);
+    case "task_cancel_requested": return line("warn", `cancel requested: ${modelsNamed(String(p.reason))}`);
+    case "budget_hold": return line("warn", `held for budget: ${recorded(p.reason)}`);
+    case "review_hold": return line("warn", `review held for an operator: ${modelsNamed(String(p.reason))}`);
     case "sandbox_wait": return line("status", p.waiting ? "waiting for a free task sandbox" : "a task sandbox is free, so the run starts");
     case "run_moved": return line("warn", sayServed(p.said as Partial<Served> | undefined));
     case "finding_dismissed": return line("info", `${e.actor ?? "operator"} dismissed finding ${p.finding} of round ${p.round}: ${p.reason}`);
