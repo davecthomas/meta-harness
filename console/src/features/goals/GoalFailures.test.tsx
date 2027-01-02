@@ -154,6 +154,22 @@ test("a goal with nothing failed shows no alert", () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+test("an ended goal's failed work says so with the button that reopens the goal, only for whoever may reopen it", async () => {
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") sent.push(url);
+    return Promise.resolve(new Response(JSON.stringify({ id: "g-1", status: "active" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  const ended = (goal: typeof GOAL) => <MantineProvider theme={theme}><MemoryRouter><GoalFailures goal={goal} issues={ISSUES} tasks={{}} ended /></MemoryRouter></MantineProvider>;
+  const { rerender } = render(ended({ ...GOAL, ended: true }));
+  expect(screen.getByTestId("goal-left-unfinished").textContent).toContain("reopen the goal");
+  expect(screen.queryByRole("button")).toBeNull();
+
+  rerender(ended({ ...GOAL, ended: true, moves: ["reopen"] }));
+  fireEvent.click(within(screen.getByTestId("goal-left-unfinished")).getByRole("button", { name: "Reopen the goal" }));
+  await waitFor(() => expect(sent).toEqual(["/v1/goals/g-1/reopen"]));
+});
+
 test("an ended goal's failed work is said as what was left, with no button to retry it", () => {
   render(
     <MantineProvider theme={theme}>

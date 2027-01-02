@@ -151,6 +151,17 @@ test("a reading that could not be refreshed says so on the banner", async () => 
   expect(stale.textContent).toContain("it may have changed");
 });
 
+test("a kill switch that cannot be read says so with a button that reads it again now", async () => {
+  let fails = true;
+  vi.stubGlobal("fetch", () => (fails ? Promise.reject(new TypeError("Failed to fetch")) : respond({ ...OFF, engaged: true, changed_by: "dave", reason: "incident" })));
+  show(false);
+  const again = await screen.findByRole("button", { name: "Try again" });
+  fails = false;
+  fireEvent.click(again);
+  expect((await screen.findByTestId("kill-switch-banner")).textContent).toContain("Kill switch is on: nothing runs");
+  expect(screen.queryByText("Could not read the kill switch")).toBeNull();
+});
+
 test("an admin can still stop everything when the switch cannot be read at all, and the banner then shows the answer", async () => {
   // The read fails when the services are unwell, which is when a stop may be needed most.
   vi.stubGlobal("fetch", (_url: string, init?: RequestInit) =>

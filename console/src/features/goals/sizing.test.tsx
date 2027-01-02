@@ -169,14 +169,22 @@ test("Split opens the planner's complete drafts of each part, refuses a part tha
   expect(split.body.issues.map((i: { title: string }) => i.title)).toEqual(["Edit the titles", "Edit labels"]);
 });
 
-test("when the planner cannot draft the parts, Split says so and starts from an outline to fill in", async () => {
-  splitting({ ok: false });
+test("when the planner cannot draft the parts, Split says so, starts from an outline to fill in, and drafts again when asked", async () => {
+  const drafted: { ok: boolean; drafts?: unknown[] } = { ok: false };
+  const asked = splitting(drafted);
   renderIn(<HeldActions goalId="g-1" label={LABEL} issue={LARGE} onChanged={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: "Split" }));
   const dialog = await screen.findByRole("dialog");
   expect(await within(dialog).findByText(/The planner could not draft the parts: the HTTP Gateway answered 503/)).toBeTruthy();
   expect((within(dialog).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("Edit titles");
   expect((within(dialog).getByLabelText("Body of issue 1") as HTMLTextAreaElement).value).toContain("## Outcome");
+
+  Object.assign(drafted, { ok: true, drafts: [PART("Edit headings", "console/src/features/goals")] });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Draft again" }));
+  // The failure goes while it drafts, and the parts are the planner's.
+  expect(within(dialog).queryByText(/The planner could not draft the parts/)).toBeNull();
+  await waitFor(() => expect((within(dialog).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("Edit headings"));
+  expect(asked.filter((a) => a.url.endsWith("/split-drafts"))).toHaveLength(2);
 });
 
 test("an issue split already offers neither action, and neither does a closed goal", () => {

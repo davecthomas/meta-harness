@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -8,7 +8,11 @@ import { axisTicks, bucketLabel, hourMark, seriesColor } from "../../components/
 import { composition } from "./GoalCosts";
 import { CostExplorer, PerformancePage, costLabel, rangeDays } from "./PerformancePage";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  // Where a closed notice is remembered.
+  window.localStorage.clear();
+});
 
 const COSTS: Costs = {
   from: "2026-11-09", to: "2026-11-11", bucket: "day", group_by: "source",
@@ -215,6 +219,17 @@ test("a regular user sees the key numbers and the goal costs of their own goals,
   await waitFor(() => expect(all).toContain(`/v1/performance?from=${month.from}&to=${month.to}&bucket=day`));
   await waitFor(() => expect(all).toContain(`/v1/costs/goals?from=${month.from}&to=${month.to}`));
   expect(screen.getByTestId("own-scope")).toBeTruthy();
+});
+
+test("whose goals the page shows, once closed, stays closed when the page is drawn again", async () => {
+  show({ ...COSTS, scope: "own" });
+  fireEvent.click(within(await screen.findByTestId("own-scope")).getByRole("button", { name: "Close" }));
+  expect(screen.queryByTestId("own-scope")).toBeNull();
+  cleanup();
+
+  show({ ...COSTS, scope: "own" });
+  await screen.findByTestId("key-numbers-note");
+  expect(screen.queryByTestId("own-scope")).toBeNull();
 });
 
 // A range of November, for the Records start note.

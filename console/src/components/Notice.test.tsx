@@ -79,6 +79,92 @@ export const refusedByTheTypes = (some: boolean) => [
   <Notice tone="info" action={{ none: "later" }}>Some words</Notice>,
 ];
 
+// The notices with nothing to press in them, by file and reason with their count: the reasons are Notice.tsx's, and a
+// file named with no folder is in components/. This list never grows, and no count in it rises: a new notice has the
+// button or link most likely to answer it, or an X when it only informs. In these the answer is beside the box, comes by
+// itself, or is somewhere else.
+const NOTHING_TO_PRESS = [
+  "ConfirmButton.tsx: beside 1",
+  "KillSwitch.tsx: elsewhere 1",
+  "KillSwitch.tsx: ends 1",
+  "Late.tsx: ends 1",
+  "NoticesFor.tsx: ends 1",
+  "features/admin/AdminPages.tsx: elsewhere 1",
+  "features/auth/SignIn.tsx: beside 1",
+  "features/config/ConfigPage.tsx: elsewhere 1",
+  "features/config/ConfigViews.tsx: beside 1",
+  "features/config/ModelWarning.tsx: elsewhere 1",
+  "features/config/Offers.tsx: beside 1",
+  "features/config/Offers.tsx: elsewhere 1",
+  "features/config/SkillsView.tsx: beside 1",
+  "features/config/StagedChanges.tsx: beside 2",
+  "features/connect/ConnectPage.tsx: beside 1",
+  "features/connect/ConnectPage.tsx: elsewhere 1",
+  "features/github/GitHubConnect.tsx: elsewhere 1",
+  "features/goals/ChangeGoalPage.tsx: beside 1",
+  "features/goals/DeleteCanceled.tsx: beside 1",
+  "features/goals/FixIssue.tsx: beside 1",
+  "features/goals/GoalFailures.tsx: beside 1",
+  "features/goals/GoalFailures.tsx: elsewhere 1",
+  "features/goals/GoalPlan.tsx: beside 2",
+  "features/goals/GoalPlan.tsx: elsewhere 1",
+  "features/goals/GoalPlan.tsx: ends 2",
+  "features/goals/GoalStanding.tsx: beside 3",
+  "features/goals/GoalStanding.tsx: elsewhere 1",
+  "features/goals/GoalStanding.tsx: ends 2",
+  "features/goals/NewGoal.tsx: beside 1",
+  "features/goals/NotReady.tsx: beside 1",
+  "features/goals/PlannerUpdates.tsx: beside 1",
+  "features/goals/SetAsideButton.tsx: beside 1",
+  "features/goals/WhatHappens.tsx: beside 1",
+  "features/goals/budget.tsx: elsewhere 1",
+  "features/goals/sizing.tsx: beside 1",
+  "features/overview/SupervisorHealth.tsx: elsewhere 1",
+  "features/plan/questions.tsx: elsewhere 1",
+  "features/setup/Setup.tsx: elsewhere 1",
+  "features/tasks/TaskFailure.tsx: beside 1",
+  "features/tasks/WaitingToStart.tsx: ends 1",
+  "features/trackers/TrackersView.tsx: elsewhere 2",
+  "ui.tsx: beside 1",
+];
+
+// Each `{ none: … }` by file and reason with its count. In a file that draws notices, one whose reason is not written there,
+// such as a name that holds it, counts as unread, which the list never takes.
+function nothingToPress(texts: readonly (readonly [string, string])[]): string[] {
+  const found = new Map<string, number>();
+  for (const [path, text] of texts) {
+    if (path === "Notice.tsx") continue;
+    for (const [, reason] of text.replace(/^\s*\/\/.*$/gm, "").matchAll(/\{\s*none\s*(?::\s*(?:"(beside|ends|elsewhere)"|(?=[^\s"]))|(?=\}))/g)) {
+      if (!reason && !/\bNotice\b/.test(text)) continue;
+      const key = `${path}: ${reason ?? "unread"}`;
+      found.set(key, (found.get(key) ?? 0) + 1);
+    }
+  }
+  return [...found].map(([key, count]) => `${key} ${count}`).sort();
+}
+
+test("every notice with nothing to press is on the list that never grows", () => {
+  expect(nothingToPress(sources), "give the notice the button or link that answers it, or an X (components/Notice.tsx `action`)").toEqual(NOTHING_TO_PRESS);
+});
+
+test("a notice with nothing to press that is not on the list is found", () => {
+  const text = `
+import { Notice } from "../../components/Notice";
+// A comment may say { none: "ends" }.
+const New = ({ why, mine }) => <>
+  <Notice tone="info" action={{ none: "ends" }}>One</Notice>
+  <Notice tone="info" action={mine ? <Button>Try again</Button> : { none: "ends" }}>Two</Notice>
+  <Notice tone="info" action={{
+    none: "elsewhere",
+  }}>Three</Notice>
+  <Notice tone="info" action={{ none: why }}>Four</Notice>
+  <Notice tone="info" action={<Button>Try again</Button>}>Five</Notice>
+</>;`;
+  expect(nothingToPress([["features/new/New.tsx", text]])).toEqual([
+    "features/new/New.tsx: elsewhere 1", "features/new/New.tsx: ends 2", "features/new/New.tsx: unread 1",
+  ]);
+});
+
 test("only the shared piece draws an Alert", () => {
   expect(sources.length).toBeGreaterThan(100);
   const own = sources.filter(([, text]) => /<Alert\b|\bAlert\b[^;]*\} from "@mantine\/core"/.test(text)).map(([path]) => path);

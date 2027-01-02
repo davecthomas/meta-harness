@@ -49,7 +49,7 @@ function respond(body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
 }
 
-function show(document: Record<string, any>, reasons: string[] = [], statuses: string[] | Error = [], trackers: Tracker[] = [GITHUB, JIRA]) {
+function show(document: Record<string, any>, reasons: string[] = [], statuses: string[] | Error = [], trackers: Tracker[] = [GITHUB, JIRA], project = "") {
   const staged: [string[], unknown][] = [];
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/trackers/jira/choices/projects") return respond({ choices: [{ value: "OPS", label: "Operations (OPS)" }, { value: "VL", label: "Voltron (VL)" }] });
@@ -58,6 +58,7 @@ function show(document: Record<string, any>, reasons: string[] = [], statuses: s
       if (statuses instanceof Error) return Promise.resolve(new Response(JSON.stringify({ detail: statuses.message }), { status: 422 }));
       return respond({ choices: statuses.map((name) => ({ value: name, label: name })) });
     }
+    if (url === "/v1/admin/cloud") return respond({ project });
     if (url === "/v1/trackers") return respond({ default: document.default, trackers });
     if (url === "/v1/repos" || url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/r" }] });
     return respond({});
@@ -129,6 +130,19 @@ test("a tracker that is set up shows its settings, its missing sign-in by name, 
 
   fireEvent.click(jira.getByRole("button", { name: "Make default" }));
   expect(staged).toEqual([[["default"], "jira"]]);
+});
+
+test("a tracker with no sign-in links to the project's Secret Manager, when the deployment says which project that is", async () => {
+  const document = { default: "github", trackers: { github: {}, jira: { site: "https://example.atlassian.net" } } };
+  show(document);
+  const said = within((await screen.findByText("Jira has no sign-in yet")).closest("[role=alert]") as HTMLElement);
+  // The project is not known: nothing here opens the page.
+  expect(said.queryByRole("link")).toBeNull();
+  cleanup();
+  forget();
+
+  show(document, [], [], [GITHUB, JIRA], "muxxy-prod");
+  expect((await screen.findByRole("link", { name: "Open Secret Manager" })).getAttribute("href")).toBe("https://console.cloud.google.com/security/secret-manager?project=muxxy-prod");
 });
 
 const CHECKED = { every_seconds: 3600 };
