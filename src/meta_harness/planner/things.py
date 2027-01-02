@@ -61,7 +61,7 @@ class Row:
 
     # The kind's one word, which a tool takes.
     name: str
-    # The words people use for it. The first is how a line of What Muxxy understood names it.
+    # The words people use for it. The first is how a line of Muxxy speech-to-speech history names it.
     called: tuple[str, ...]
     # Where its things are read.
     found: Finder

@@ -517,7 +517,7 @@ export const TOPICS: Topic[] = [
       },
       { kind: "text", text: "Muxxy also stops listening about 45 seconds after its last useful reply if you ask for nothing else." },
       { kind: "text", text: "Before most things that change something, such as a merge, Muxxy asks and shows the question. It goes ahead only when you clearly say yes, or press the question's button. Say no, or press No, to leave it as it is. Pausing a goal happens at once, because resuming it puts it back." },
-      { kind: "text", text: "When Muxxy does the wrong thing, look at What Muxxy understood in your [Settings](/settings). It lists what Muxxy took each request to mean and how it ended, with none of your words." },
+      { kind: "text", text: "When Muxxy does the wrong thing, look at Muxxy speech-to-speech history in your [Settings](/settings). For each conversation, it lists what Muxxy took each request to mean and how it ended, with none of your words." },
     ],
   },
   {
@@ -697,7 +697,7 @@ export const TOPICS: Topic[] = [
           ["Planner and spend limits", "How the planner writes to you, and your [spend limits](#spend-limits)."],
           ["Repo settings", "Your own [checks and deploy job](#repos) for repositories the sysadmin added and any you already have settings for."],
           ["Appearance and notifications", "Light, dark or your system's colors, and browser notifications."],
-          ["What Muxxy understood", "What Muxxy took each of your requests to mean when you [talked with it](#talk), and how each one ended. You see this once you have talked with Muxxy."],
+          ["Muxxy speech-to-speech history", "What Muxxy took each of your requests to mean when you [talked with it](#talk), and how each one ended. You see this once you have talked with Muxxy."],
         ],
       },
       { kind: "text", text: "Outside a text field, press `?` to see the keyboard shortcuts. Press `⌘K` or `Ctrl+K` to search or go to a page." },
