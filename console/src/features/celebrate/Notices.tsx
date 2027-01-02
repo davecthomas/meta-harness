@@ -22,7 +22,7 @@ function PlainNotice({ notice }: { notice: Told }) {
   const label = notice.label || notice.link;
   const outside = /^https?:/.test(notice.link);
   return (
-    <Notice tone="quiet" className="notice-card" px="md" py="sm" role="status" data-testid="notice" data-kind={notice.kind} close={(run) => run(celebrateApi.markNoticeSeen(notice.key))}>
+    <Notice tone="quiet" className="notice-card" px="md" py="sm" role="status" data-testid="notice" data-kind={notice.kind} action={{ close: (run) => run(celebrateApi.markNoticeSeen(notice.key)) }}>
       <Stack gap={4}>
         {notice.link &&
           (outside ? (

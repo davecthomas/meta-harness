@@ -19,6 +19,7 @@ import { seriesColor } from "../../components/SeriesChart";
 import { cssPercent, dateRange, dateTimeWithZone, daysInWords, money, percentChange, share } from "../../display";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { Notice } from "../../components/Notice";
+import { useClosedNotice } from "../../components/useClosedNotice";
 
 // Performance: what Muxxy costs over time, where the money goes, and where it is heading. An admin
 // sees every cost source; anyone else, the model cost of their own work, and the page says which it is showing.
@@ -239,6 +240,7 @@ export function CostExplorer({ fixed, header, between, beside, after, byUser = f
   // loader, and `own` stays what the last answer said: the admin's parts below do not mount and read for a moment.
   const { data: costs, error, refreshing } = useData(api.costs({ ...found, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}), ...(user ? { operator: user } : {}) }), { keep: true });
   const own = costs?.scope === "own";
+  const [scopeClosed, closeScope] = useClosedNotice("performance-own-goals");
   // The series the person hid with their legend chips, from the URL's comma-separated list. They belong to the
   // breakdown in view, so a new breakdown or category clears them.
   // The empty key (Other, No label) is written as "-" in the URL, since an empty entry would not survive the split.
@@ -278,8 +280,8 @@ export function CostExplorer({ fixed, header, between, beside, after, byUser = f
     <>
       {header?.(`${words}${filtersInWords(offered, filters, costs ?? undefined, category)}`)}
       <ErrorAlert error={error} />
-      {own && (
-        <Notice tone="info" mb="md" data-testid="own-scope">
+      {own && !scopeClosed && (
+        <Notice tone="info" mb="md" data-testid="own-scope" action={{ close: closeScope }}>
           This page shows the goals you created: what their model calls cost and how their tasks went. An admin sees every goal&apos;s cost.
         </Notice>
       )}
@@ -360,15 +362,13 @@ export function CostExplorer({ fixed, header, between, beside, after, byUser = f
 
       {!costs && !error && <Center h={240}><Loader /></Center>}
       {costs && unread && (
-        <Notice tone="warning" title="The Google Cloud bill cannot be read yet" mb="lg" data-testid="cost-unread">
+        <Notice tone="warning" title="The Google Cloud bill cannot be read yet" mb="lg" data-testid="cost-unread" action={<OpenHealthButton />}>
           <Said raw={unread} />
-          <OpenHealthButton mt="xs" />
         </Notice>
       )}
       {costs && !unread && category === "all" && cloudUnread && (
-        <Notice tone="warning" title="These totals leave out the Google Cloud bill" mb="lg" data-testid="cost-unread">
+        <Notice tone="warning" title="These totals leave out the Google Cloud bill" mb="lg" data-testid="cost-unread" action={<OpenHealthButton />}>
           <Said raw={cloudUnread} />
-          <OpenHealthButton mt="xs" />
         </Notice>
       )}
       {costs && !unread && (

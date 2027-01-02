@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { Anchor, List, Text } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
+import { useAccess } from "../../access";
 import { api } from "../../api";
 import type { SupervisorState } from "../tasks/api";
 import { ReadFailed } from "../../components/ReadFailed";
@@ -22,6 +23,7 @@ export function supervisorTrouble(state: SupervisorState): string[] {
 export function SupervisorHealth() {
   const { data: state, error: failed, more } = useData(api.supervisor());
   const down = useOutside();
+  const readsLogs = useAccess().reads("logs");
   // The supervisor is what finds the tasks that need someone: when it cannot be read, the list may be missing some.
   if (failed) return <ReadFailed what="how the Task Manager is doing, so the list below may be missing something" error={failed} more={more} />;
   if (!state) return null;
@@ -31,7 +33,7 @@ export function SupervisorHealth() {
   const failedPass = state.every_seconds !== 0 && !!state.last_pass?.error;
   if (!trouble.length && !sweeps.length && !failedPass) return null;
   return (
-    <Notice tone="warning" icon={<IconAlertTriangle size={18} />} mb="md" title="This list may be missing something" data-testid="supervisor-health">
+    <Notice tone="warning" icon={<IconAlertTriangle size={18} />} mb="md" title="This list may be missing something" data-testid="supervisor-health" action={readsLogs ? <Anchor component={Link} to="/sysadmin/logs" size="sm">Open the Logs page</Anchor> : { none: "elsewhere" }}>
       <List size="sm" spacing={2}>
         {failedPass && <List.Item key="pass-failed"><Said served={state.said} raw={state.last_pass?.error} /></List.Item>}
         {trouble.map((line) => <List.Item key={line}>{line}</List.Item>)}

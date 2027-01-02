@@ -2,6 +2,7 @@ import { Fragment } from "react";
 import { Box, Divider, Paper, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 import { api, type CodingChoices } from "../../api";
 import type { Run } from "../../action";
+import { ActionButton } from "../../components/ActionButton";
 import { InlineField } from "../../components/InlineField";
 import { ModelMenu, type MenuModel } from "../../components/ModelMenu";
 import { Notice } from "../../components/Notice";
@@ -35,14 +36,19 @@ const named = (tier: string) => `${tier.charAt(0).toUpperCase()}${tier.slice(1)}
 // What follows a menu's pick: the models tried after it, and a warning when the sysadmin lists the pick for easier
 // tasks alone. picked: what the menu shows, so both follow a pick while it is being saved. A pick the person's keys
 // cannot run reads as Muxxy's choice, as the menu shows it.
-function AfterPick({ tier, picked, offered }: { tier: CodingTier; picked: string; offered: string[] }) {
+// clear: saves Muxxy's choice in place of the pick, as the menu's first row does.
+function AfterPick({ tier, picked, offered, clear }: { tier: CodingTier; picked: string; offered: string[]; clear: (run: Run) => Promise<void> }) {
   const pick = offered.includes(picked) ? picked : null;
   const next = (tier.models ?? []).filter((model) => model !== (pick ?? tier.choice));
   const easier = pick ? tier.weaker?.[pick] : undefined;
   return (
     <>
       {next.length > 0 && <Text size="sm" c="dimmed">{SAYS.next(next)}</Text>}
-      {pick && easier && <Notice tone="warning" p="xs">{SAYS.weaker(pick, easier, tier.name)}</Notice>}
+      {pick && easier && (
+        <Notice tone="warning" p="xs" action={<ActionButton size="xs" variant="default" doing="Saving…" run={clear}>Use Muxxy's choice</ActionButton>}>
+          {SAYS.weaker(pick, easier, tier.name)}
+        </Notice>
+      )}
     </>
   );
 }
@@ -88,7 +94,7 @@ export function CodingModels({ picked, coding, onPick }: {
               input={(menu) => (
                 <Stack gap="xs">
                   <ModelMenu label={named(tier.name)} models={models} first={{ label: "Muxxy's choice", model: tier.choice ? priced(tier.choice) : null }} {...menu} />
-                  <AfterPick tier={tier} picked={menu.value} offered={coding?.models ?? []} />
+                  <AfterPick tier={tier} picked={menu.value} offered={coding?.models ?? []} clear={(run) => onPick(tier.name, "", run)} />
                 </Stack>
               )}
             />

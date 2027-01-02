@@ -303,19 +303,19 @@ function Console() {
       <AppShell.Main id={MAIN_ID} tabIndex={-1} style={{ display: "flex", flexDirection: "column", outline: "none" }}>
         <Box style={{ flex: 1 }}>
         {refused ? (
-          <Notice tone="error" title={notAllowed ? "This account may not open the console" : "The console could not be reached"} maw={640} data-testid="refused">
-            <Text size="sm" mb="sm">{refused}</Text>
-            {notAllowed ? (
-              <Group gap="sm">
-                <Text size="sm">Ask an admin to invite this Google account, or sign in with an invited one.</Text>
-                <ActionButton size="compact-sm" variant="white" color="red" doing="Signing out…" run={signOut}>Sign out and use another account</ActionButton>
-              </Group>
+          <Notice
+            tone="error"
+            title={notAllowed ? "This account may not open the console" : "The console could not be reached"}
+            maw={640}
+            data-testid="refused"
+            action={notAllowed ? (
+              <ActionButton size="compact-sm" variant="white" color="red" doing="Signing out…" run={signOut}>Sign out and use another account</ActionButton>
             ) : (
-              <Group gap="sm">
-                <Text size="sm">Your account is fine. The console may be restarting for a deploy.</Text>
-                <Button size="compact-sm" variant="white" color="red" onClick={() => window.location.reload()}>Try again</Button>
-              </Group>
+              <Button size="compact-sm" variant="white" color="red" onClick={() => window.location.reload()}>Try again</Button>
             )}
+          >
+            <Text size="sm" mb="sm">{refused}</Text>
+            <Text size="sm">{notAllowed ? "Ask an admin to invite this Google account, or sign in with an invited one." : "Your account is fine. The console may be restarting for a deploy."}</Text>
           </Notice>
         ) : who === null ? (
           <Center h={240}><Loader /></Center>
@@ -345,18 +345,18 @@ function Console() {
 // refused. A sysadmin viewing the console as another role is offered the way back.
 function AdminOnly({ viewing }: { viewing: OtherView | null }) {
   return (
-    <Notice tone="warning" title="This page is for admins" maw={640} data-testid="admin-only">
-      {viewing ? (
-        <Group gap="sm">
-          <Text size="sm">You are viewing Muxxy as {VIEWED_AS[viewing]}, who cannot open this page.</Text>
-          <ActionButton size="compact-sm" variant="white" color="gray" doing="Switching…" run={(run) => switchView(run, "sysadmin")}>Back to sysadmin view</ActionButton>
-        </Group>
+    <Notice
+      tone="warning"
+      title="This page is for admins"
+      maw={640}
+      data-testid="admin-only"
+      action={viewing ? (
+        <ActionButton size="compact-sm" variant="white" color="gray" doing="Switching…" run={(run) => switchView(run, "sysadmin")}>Back to sysadmin view</ActionButton>
       ) : (
-        <>
-          <Text size="sm" mb="xs">Ask an admin if you need what it shows.</Text>
-          <Anchor component={RouterLink} to="/" size="sm">Overview</Anchor>
-        </>
+        <Anchor component={RouterLink} to="/" size="sm">Overview</Anchor>
       )}
+    >
+      <Text size="sm">{viewing ? `You are viewing Muxxy as ${VIEWED_AS[viewing]}, who cannot open this page.` : "Ask an admin if you need what it shows."}</Text>
     </Notice>
   );
 }

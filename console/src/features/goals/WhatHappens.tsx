@@ -151,7 +151,7 @@ function NotStarted({ preview, close, onClose, tracker }: { preview: ChangePrevi
 export function Refused({ reasons }: { reasons: string[] | undefined }) {
   if (!reasons?.length) return null;
   return (
-    <Notice tone="error" data-testid="save-refused" maw={960}>
+    <Notice tone="error" data-testid="save-refused" maw={960} action={{ none: "beside" }}>
       <Stack gap={4}>
         {reasons.map((reason) => (
           <Text key={reason} size="sm">{say(reason)}</Text>

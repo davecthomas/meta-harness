@@ -105,6 +105,49 @@ export function BudgetHold({ task }: { task: Task }) {
     }
   };
 
+  // What answers the hold: the request granted or another limit, the goal's budget when it waits for that, or the end
+  // of the task.
+  const controls = forGoal ? (
+    <>
+      {/* Raises the goal's budget here, which tells this task to look again. */}
+      <RaiseGoalBudget
+        goalId={task.goal_id!}
+        onResumed={(resumed) => void telling.act(goalRaised(resumed))}
+      />
+      <ActionButton size="xs" variant="light" action={checking} disabled={busy} doing="Checking…" run={answer()}>{buttonLabel(TASK.check_budget)}</ActionButton>
+      {end("xs")}
+      <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm">Open the goal</Anchor>
+    </>
+  ) : raising ? end() : !raises ? (
+    <>
+      {end()}
+      <ConfigLink kind="task_policy" what="what one task may spend" />
+    </>
+  ) : (
+    <Group gap="sm" align="flex-end">
+      {asked && (
+        // The request itself, granted in one click: enough for the run that cannot start, in whole dollars.
+        <ActionButton action={granting} disabled={busy} data-testid="grant-request" doing="Adding…" run={answer(Number(asked.to_usd))}>
+          Add {money(asked.add_usd)} (new limit {money(asked.to_usd)})
+        </ActionButton>
+      )}
+      <NumberInput
+        label={asked ? "Or set another limit" : "New spend limit"}
+        description={`The limit is ${money(current)} now. It covers all of the task's runs.`}
+        {...dollarInput()}
+        min={0}
+        decimalScale={2}
+        value={limit}
+        onChange={setLimit}
+        w={220}
+      />
+      <ActionButton variant={asked ? "default" : "filled"} action={raising_} disabled={busy || !(Number(limit) > current)} doing="Raising…" run={answer(Number(limit))}>
+        {buttonLabel(TASK.raise_limit)}
+      </ActionButton>
+      {end()}
+    </Group>
+  );
+
   return (
     <Notice
       tone="ask"
@@ -112,67 +155,24 @@ export function BudgetHold({ task }: { task: Task }) {
       icon={<IconCoin size={18} />}
       mb="md"
       role="alert"
+      action={
+        <>
+          {controls}
+          {telling.failed && <Failed failure={telling.failed} />}
+        </>
+      }
     >
       <Stack gap="sm">
         <Text size="sm"><Said served={task.said} raw={task.status_reason} inline /></Text>
-        {forGoal ? (
-          <Stack gap="sm">
-            {/* Raises the goal's budget here, which tells this task to look again. */}
-            <RaiseGoalBudget
-              goalId={task.goal_id!}
-              onResumed={(resumed) => void telling.act(goalRaised(resumed))}
-            />
-            <Group gap="sm" align="center">
-              <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm">Open the goal</Anchor>
-              <ActionButton size="xs" variant="light" action={checking} disabled={busy} doing="Checking…" run={answer()}>{buttonLabel(TASK.check_budget)}</ActionButton>
-              {end("xs")}
-            </Group>
-          </Stack>
-        ) : manager?.raising ? (
-          // While the Task Manager is about to raise the limit, no raise is served, so this comes before the ceiling.
-          <Stack gap="sm" data-testid="manager-raising">
-            <Text size="sm">{manager.says}</Text>
-            <Group gap="sm" align="center">
-              {end()}
-            </Group>
-          </Stack>
-        ) : !raises ? (
-          // The run needs more than one task may spend, so a raise would be refused: say so, with what can be done.
-          <Stack gap="sm" data-testid="over-ceiling">
-            <Text size="sm">
-              The task needs {asked ? `a limit of ${money(asked.to_usd)}` : "a higher limit"}. That is more than {asked?.ceiling_usd ? `the ${money(asked.ceiling_usd)}` : "what"} a single task may spend, so you cannot raise it here.
-              If you end the task, a pull request it opened stays open, and you can retry it later.
-            </Text>
-            <Group gap="sm" align="center">
-              {end()}
-              <ConfigLink kind="task_policy" what="what one task may spend" />
-            </Group>
-          </Stack>
-        ) : (
-          <Group gap="sm" align="flex-end">
-            {asked && (
-              // The request itself, granted in one click: enough for the run that cannot start, in whole dollars.
-              <ActionButton action={granting} disabled={busy} data-testid="grant-request" doing="Adding…" run={answer(Number(asked.to_usd))}>
-                Add {money(asked.add_usd)} (new limit {money(asked.to_usd)})
-              </ActionButton>
-            )}
-            <NumberInput
-              label={asked ? "Or set another limit" : "New spend limit"}
-              description={`The limit is ${money(current)} now. It covers all of the task's runs.`}
-              {...dollarInput()}
-              min={0}
-              decimalScale={2}
-              value={limit}
-              onChange={setLimit}
-              w={220}
-            />
-            <ActionButton variant={asked ? "default" : "filled"} action={raising_} disabled={busy || !(Number(limit) > current)} doing="Raising…" run={answer(Number(limit))}>
-              {buttonLabel(TASK.raise_limit)}
-            </ActionButton>
-            {end()}
-          </Group>
+        {/* While the Task Manager is about to raise the limit, no raise is served, so this comes before the ceiling. */}
+        {!forGoal && manager?.raising && <Text size="sm" data-testid="manager-raising">{manager.says}</Text>}
+        {/* The run needs more than one task may spend, so a raise would be refused: say so, with what can be done. */}
+        {!forGoal && !raising && !raises && (
+          <Text size="sm" data-testid="over-ceiling">
+            The task needs {asked ? `a limit of ${money(asked.to_usd)}` : "a higher limit"}. That is more than {asked?.ceiling_usd ? `the ${money(asked.ceiling_usd)}` : "what"} a single task may spend, so you cannot raise it here.
+            If you end the task, a pull request it opened stays open, and you can retry it later.
+          </Text>
         )}
-        {telling.failed && <Failed failure={telling.failed} />}
         <Text size="sm" c="dimmed">If you do not answer, the task waits up to a day and then ends. While it waits, it still counts as a running task.</Text>
       </Stack>
     </Notice>

@@ -1,40 +1,24 @@
 import { useState } from "react";
-import { Button, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
+import { Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import type { Run } from "../../action";
 import { api } from "../../api";
-import { ActionButton } from "../../components/ActionButton";
-import { Notice } from "../../components/Notice";
 import { SectionTitle } from "../../components/ui";
 import { useData } from "../../data";
 import { modelName, thenModels } from "../../display";
 import type { ModelPlace } from "./api";
 import { Reasons } from "./ConfigViews";
+import { ModelWarning } from "./ModelWarning";
 import { isTier, type ModelsDraft } from "./modelsDraft";
 import { MoreSettings } from "./MoreSettings";
 import { Offers } from "./Offers";
 import { none, PlaceModels, PlaceNotes, type Listed } from "./PlaceModels";
 import "./models.css";
 
-// What the sysadmin should know about the version shown, each with the button that fixes it. The button stages the
-// version the service made with the fix applied. When the service made none, it opens the menu of the place the
-// warning is about. onPick: what the caller does first then, such as closing its dialog.
+// What the sysadmin should know about the version shown, each with the button that fixes it. onPick: what the caller
+// does before a button opens a place's menu, such as closing its dialog.
 export function ModelWarnings({ draft, onPick }: { draft: ModelsDraft; onPick?: () => void }) {
-  return draft.state.warnings.map((warning) => (
-    <Notice key={`${warning.at}:${warning.says}`} tone="warning" mb="md" data-testid="model-warning">
-      <Group justify="space-between" gap="sm">
-        <Text size="sm" style={{ flex: "1 1 16rem" }}>{warning.says}</Text>
-        {!draft.readOnly && (warning.fix.document ? (
-          <ActionButton size="xs" variant="default" doing="Checking…" run={() => draft.change(warning.fix.document!)}>{warning.fix.label}</ActionButton>
-        ) : (
-          <Button size="xs" variant="default" onClick={() => {
-            onPick?.();
-            draft.pick(warning.at);
-          }}>{warning.fix.label}</Button>
-        ))}
-      </Group>
-    </Notice>
-  ));
+  return draft.state.warnings.map((warning) => <ModelWarning key={`${warning.at}:${warning.says}`} warning={warning} draft={draft} onPick={onPick} />);
 }
 
 // One of Muxxy's own jobs: its name and the models it tries, the first in bold. Opened, it says what the job does

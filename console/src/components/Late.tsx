@@ -6,7 +6,7 @@ import { Notice } from "./Notice";
 export function Late() {
   if (!useLate()) return null;
   return (
-    <Notice tone="quiet" p="xs" mb="md" role="status" data-testid="updates-late">
+    <Notice tone="quiet" p="xs" mb="md" role="status" data-testid="updates-late" action={{ none: "ends" }}>
       Live updates are down. Pages read again every {DOWN_MS / 1000} seconds.
     </Notice>
   );

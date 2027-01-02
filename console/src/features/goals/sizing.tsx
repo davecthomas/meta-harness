@@ -7,7 +7,7 @@
 import { LabelTip } from "../../components/ui";
 import { TIPS } from "../help/tips";
 import { AiTyping, aiWriting } from "../../components/AiWriting";
-import { createContext, useCallback, useContext, useLayoutEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Badge, Button, Group, Modal, Stack, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
 import { IconPlayerPlay, IconPlus, IconScissors, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
@@ -106,16 +106,20 @@ export function SplitModal(props: {
   const { busy: saving, failed, act } = useAction();
   const drafter = useLatestAction();
   const drafting = drafter.busy;
+  // Counts the times the drafts were asked for, so only the last one's answer is shown, and none once the window closed.
+  const asked = useRef(0);
+  function askForDrafts() {
+    const mine = ++asked.current;
+    setDraftError(null);
+    drafter.start((run) => run(api.splitDrafts(props.goalId, props.issue.ref)).then(
+      (found) => mine === asked.current && found.drafts.length > 0 && setDrafts(found.drafts),
+      (err) => mine === asked.current && setDraftError(errorText(err)),
+    ));
+  }
   // The draft is asked for before the window is first drawn, so Create never shows ready before the parts are.
   useLayoutEffect(() => {
-    let live = true;
-    drafter.start((run) => run(api.splitDrafts(props.goalId, props.issue.ref)).then(
-      (found) => live && found.drafts.length > 0 && setDrafts(found.drafts),
-      (err) => live && setDraftError(errorText(err)),
-    ));
-    return () => {
-      live = false;
-    };
+    askForDrafts();
+    return () => void asked.current++;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.goalId, props.issue.ref]);
   const set = (n: number, fields: Partial<SplitDraft>) => setDrafts(drafts.map((d, i) => (i === n ? { ...d, ...fields } : d)));
@@ -143,7 +147,7 @@ export function SplitModal(props: {
           Muxxy works on these parts in place of the issue you split, and closes that issue once they are all done. {SIGNED_ISSUES}
         </Text>
         {drafting && <AiTyping>AI is drafting each part</AiTyping>}
-        {draftError && <Notice tone="ask">The planner could not draft the parts: {draftError}. Fill each one in below.</Notice>}
+        {draftError && <Notice tone="ask" action={<Button size="xs" variant="default" onClick={askForDrafts}>Draft again</Button>}>The planner could not draft the parts: {draftError}. Fill each one in below.</Notice>}
         {drafts.map((d, n) => (
           <Stack key={n} gap={6} data-testid={`split-draft-${n}`}>
             <Group align="flex-end" gap="xs">
@@ -177,7 +181,7 @@ export function SplitModal(props: {
           </Group>
         </Group>
         {failed && (
-          <Notice tone="error" data-testid="split-failed">
+          <Notice tone="error" data-testid="split-failed" action={{ none: "beside" }}>
             <Failed failure={failed} />
             <Text size="xs" mt={4}>{NOT_SAVED}</Text>
           </Notice>

@@ -137,11 +137,12 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
           <Stack gap="md" data-testid="fix-draft">
             {issue.title && <Text size="sm" fw={500}>{issue.title}</Text>}
             {kept && (
-              <Notice tone="info" data-testid="fix-kept">
-                <Group justify="space-between" align="flex-start" gap="xs">
-                  <Text size="sm">Muxxy saved this draft while the task ran. Accept it to add it to the issue before the next run.</Text>
-                  <ActionButton size="compact-xs" variant="default" action={drafter} doing="Drafting…" run={draft(true)}>Draft again</ActionButton>
-                </Group>
+              <Notice
+                tone="info"
+                data-testid="fix-kept"
+                action={<ActionButton size="compact-xs" variant="default" action={drafter} doing="Drafting…" run={draft(true)}>Draft again</ActionButton>}
+              >
+                <Text size="sm">Muxxy saved this draft while the task ran. Accept it to add it to the issue before the next run.</Text>
               </Notice>
             )}
             <Text size="sm" c="dimmed">
@@ -177,7 +178,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
               );
             })}
             {waiting && (
-              <Notice tone="ask" data-testid="fix-waiting">
+              <Notice tone="ask" data-testid="fix-waiting" action={{ none: "beside" }}>
                 {waiting.replace(/\.$/, "")}.
               </Notice>
             )}

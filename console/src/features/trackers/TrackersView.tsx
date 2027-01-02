@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { StateLabel } from "../../components/StateLabel";
 import { Anchor, Autocomplete, Badge, Button, Group, Paper, Stack, Text, Tooltip } from "@mantine/core";
 import { getIn } from "../config/staging";
+import { useAccess } from "../../access";
 import { api, type Tracker, type TrackerSetting } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
@@ -13,6 +14,7 @@ import { changed, Reasons, stageOptional, type Staging } from "../config/ConfigV
 import { OWN } from "./refs";
 import { everyWords } from "../../display";
 import { Notice } from "../../components/Notice";
+import { secretManager } from "../admin/secretManager";
 
 // The Issue trackers configuration: every tracker the meta-harness supports, as its adapter describes it. One
 // is set up by filling in its settings, and one of those set up is the default, which a new goal uses unless it
@@ -102,13 +104,7 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
               )}
             </Group>
             {isSetUp && tracker.credentials.length > 0 && !tracker.signed_in && (
-              <Notice tone="ask" mt="sm" p="xs" title={`${tracker.title} has no sign-in yet`}>
-                <Text size="sm">
-                  Missing: <Text span ff="monospace">{tracker.missing_credentials.join(", ")}</Text>. A sign-in is a secret, so you set it
-                  outside this page: add each as a secret of the deployment (Secret Manager), then deploy. Until then a goal that
-                  uses {tracker.title} can't read its issues.
-                </Text>
-              </Notice>
+              <NoSignIn tracker={tracker} />
             )}
             {isSetUp && tracker.signed_in && tracker.login && <SignIn tracker={tracker} />}
             <Reasons reasons={s.reasons(`tracker:${tracker.scheme}`)} />
@@ -138,6 +134,28 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
   );
 }
 
+// A tracker set up with no sign-in: what is missing, and where it goes. Only whoever reads the Google Cloud page is
+// told which project the deployment runs in, which the link needs.
+function NoSignIn({ tracker }: { tracker: Tracker }) {
+  const reads = useAccess().reads("cloud");
+  const project = useData(reads ? api.cloud() : null).data?.project;
+  return (
+    <Notice
+      tone="ask"
+      mt="sm"
+      p="xs"
+      title={`${tracker.title} has no sign-in yet`}
+      action={project ? <Button size="xs" variant="default" component="a" href={secretManager(project)} target="_blank" rel="noopener noreferrer">Open Secret Manager</Button> : { none: "elsewhere" }}
+    >
+      <Text size="sm">
+        Missing: <Text span ff="monospace">{tracker.missing_credentials.join(", ")}</Text>. A sign-in is a secret, so you set it
+        outside this page: add each as a secret of the deployment (Secret Manager), then deploy. Until then a goal that
+        uses {tracker.title} can't read its issues.
+      </Text>
+    </Notice>
+  );
+}
+
 // Who Muxxy signs in to the tracker as, and what that account can't do there, from the planner's last check. A
 // tracker with no sign-in of Muxxy's own shows nothing. Only what the account lacks is something to grant: a place
 // that could not be checked says why, apart from it.
@@ -154,7 +172,7 @@ function SignIn({ tracker }: { tracker: Tracker }) {
       )}
       {login.failed && <Text size="sm" c="dimmed">Muxxy couldn't check its sign-in: {login.failed}</Text>}
       {login.missing.length > 0 && (
-        <Notice tone="ask" p="xs" title={`Muxxy's ${tracker.title} account can't do everything Muxxy needs`}>
+        <Notice tone="ask" p="xs" title={`Muxxy's ${tracker.title} account can't do everything Muxxy needs`} action={{ none: "elsewhere" }}>
           <Stack gap={4}>
             {login.missing.map((line) => (
               <Text key={line} size="sm">{line}</Text>

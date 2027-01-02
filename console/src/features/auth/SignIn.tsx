@@ -90,7 +90,7 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
       <Paper withBorder radius="lg" p="xl" w={380} maw="92vw">
         <Stack align="center" gap="md">
           {expired && (
-            <Notice tone="warning" title="Your session ended" w="100%" data-testid="session-ended">
+            <Notice tone="warning" title="Your session ended" w="100%" data-testid="session-ended" action={{ none: "beside" }}>
               Sessions last 36 hours. Sign in again and you come back to the page you were on.
             </Notice>
           )}

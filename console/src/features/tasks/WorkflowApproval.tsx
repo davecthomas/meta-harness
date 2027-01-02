@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Group, ScrollArea, Stack, Text } from "@mantine/core";
+import { Button, ScrollArea, Stack, Text } from "@mantine/core";
 import { IconShieldCheck } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
 import { CodeBlock } from "../../code/Code";
@@ -45,16 +45,14 @@ export function WorkflowApproval({ task }: { task: Task }) {
   // A served move: drawn for whoever may approve the task's changes (access.ts Offered).
   return (
     <Offered>
-    <Notice tone="warning" mb="md" icon={<IconShieldCheck size={18} />} title="Approve this workflow change" data-testid="workflow-approval">
-      <Stack gap="sm">
-        <Text size="sm">GitHub runs this change with the repository's secrets as soon as Muxxy pushes it. Muxxy has not pushed it yet.</Text>
-        {change && (
-          <ScrollArea.Autosize mah="50vh" type="auto">
-            <CodeBlock data-testid="workflow-diff" language={DIFF} text={change.diff} />
-          </ScrollArea.Autosize>
-        )}
-        {error && <Text size="sm" c="red" role="alert">{error}</Text>}
-        <Group gap="sm">
+    <Notice
+      tone="warning"
+      mb="md"
+      icon={<IconShieldCheck size={18} />}
+      title="Approve this workflow change"
+      data-testid="workflow-approval"
+      action={
+        <>
           {change && (
             <ActionButton size="xs" color="teal" leftSection={<IconShieldCheck size={14} />} doing="Approving…" run={approve(change.digest)}>
               Approve and push
@@ -72,7 +70,17 @@ export function WorkflowApproval({ task }: { task: Task }) {
             confirm={buttonLabel(TASK.cancel)}
             onConfirm={(run) => run(described(TASK.cancel, { task: task.id }))}
           />
-        </Group>
+        </>
+      }
+    >
+      <Stack gap="sm">
+        <Text size="sm">GitHub runs this change with the repository's secrets as soon as Muxxy pushes it. Muxxy has not pushed it yet.</Text>
+        {change && (
+          <ScrollArea.Autosize mah="50vh" type="auto">
+            <CodeBlock data-testid="workflow-diff" language={DIFF} text={change.diff} />
+          </ScrollArea.Autosize>
+        )}
+        {error && <Text size="sm" c="red" role="alert">{error}</Text>}
       </Stack>
     </Notice>
     </Offered>

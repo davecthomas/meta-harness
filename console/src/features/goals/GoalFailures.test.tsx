@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Diagnosis, IssueProgress, Task } from "../../api";
+import type { Diagnosis, Goal, IssueProgress, Task } from "../../api";
 import { proseOnce } from "./proseOnce";
 import { theme } from "../../theme";
 import { GoalFailures, groups } from "./GoalFailures";
@@ -25,11 +25,13 @@ function need(action: string, about: { task_id?: string; ref?: string }): Server
 // The list asks about the four that failed, ended unresolved or were refused, and not about the running one.
 const NEEDS = [need("retry", { task_id: "t-1" }), need("retry", { task_id: "t-5" }), need("settle_review", { task_id: "t-2" }), need("open_issue", { ref: "github:o/r#3" })];
 
+const GOAL: Pick<Goal, "id" | "moves" | "mine" | "ended"> = { id: "g-1", moves: [], mine: true, ended: false };
+
 function show(issues: IssueProgress[], onChanged?: () => void, needs: ServerNeed[] = NEEDS) {
   const shown = render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <GoalFailures issues={issues} need={servedNeed(needs)} tasks={{ "t-1": { id: "t-1", title: "Record prompts", max_usd: "12" } as Task }} onChanged={onChanged} />
+        <GoalFailures goal={GOAL} issues={issues} need={servedNeed(needs)} tasks={{ "t-1": { id: "t-1", title: "Record prompts", max_usd: "12" } as Task }} onChanged={onChanged} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -116,7 +118,7 @@ test("the count is the list of needs': a failed issue it does not ask about is n
   expect(within(screen.getByTestId("failure-grant_spend_limit")).queryByRole("button", { name: /Retry all/ })).toBeNull();
   expect(alert.textContent).not.toContain("3 fix rounds");
   // The one with nothing wrong is on the Board, with its button.
-  expect(screen.getByTestId("goal-failures-rest").textContent).toBe("1 more is on the Board under Needs attention, each with its button.");
+  expect(screen.getByTestId("goal-failures-rest").textContent).toBe("1 of them is on the Board under Needs attention, with its button.");
 });
 
 // VL-16366 was split, and its part VL-16367 failed. The planner names the part's need on both (need_key), and serves
@@ -135,7 +137,7 @@ test("an ended goal's split issue is not left unfinished: its part is", () => {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <GoalFailures issues={[SPLIT, PART]} tasks={{}} ended />
+        <GoalFailures goal={GOAL} issues={[SPLIT, PART]} tasks={{}} ended />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -156,7 +158,7 @@ test("an ended goal's failed work is said as what was left, with no button to re
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <GoalFailures issues={ISSUES} tasks={{}} ended />
+        <GoalFailures goal={GOAL} issues={ISSUES} tasks={{}} ended />
       </MemoryRouter>
     </MantineProvider>,
   );

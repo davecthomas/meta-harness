@@ -153,7 +153,7 @@ export function StatusBadge({ status, label }: { status: string; label?: string 
 // then.
 // more: what the error of a failed read said of itself (the read's `more`), under Details as ReadFailed shows it.
 // field: the Advanced setting the error names (the read's `fixField`); an ApiError carries its own. A sysadmin sees a
-// link to its field under the error.
+// link to its field first among the alert's controls.
 export function ErrorAlert({ error: given, more, next, retry = true, field }: { error: string | Error | null; more?: string; next?: ReactNode; retry?: boolean; field?: string | null }) {
   // Whoever reads the logs is shown where the warning that names the error is.
   const readsLogs = useAccess().reads("logs");
@@ -163,33 +163,35 @@ export function ErrorAlert({ error: given, more, next, retry = true, field }: { 
   const named = field || (given instanceof ApiError ? given.fixField : "");
   const message = more || (typeof given !== "string" && !(given instanceof ApiError) ? given.message : "");
   const signedOut = sessionEnded(given);
+  const where = readsLogs ? (
+    <Text size="xs">
+      If it fails again, <Anchor component={Link} to={`/sysadmin/logs?q=${encodeURIComponent(error.slice(0, 60))}&minutes=60`} size="xs">Sysadmin, Logs</Anchor>{" "}
+      has the warning that names it.
+    </Text>
+  ) : (
+    <Text size="xs">If it fails again, ask an admin to find its warning on the Logs page.</Text>
+  );
+  // Without Reload and the logs, the page's own button is what the reader presses.
+  const beside = !signedOut && !retry && !readsLogs;
+  const controls = signedOut ? (
+    <>
+      <Button size="compact-sm" variant="white" color="red" onClick={() => window.dispatchEvent(new Event(SIGNED_OUT))}>Sign in again</Button>
+      <Text size="xs">After you sign in, you return to this page.</Text>
+    </>
+  ) : (
+    <>
+      <SettingLink field={named} />
+      {retry && <Button size="compact-sm" variant="white" color="red" onClick={() => window.location.reload()}>Reload to try again</Button>}
+      {where}
+    </>
+  );
   return (
-    <Notice tone="error" mb="md" title={signedOut ? "Your session ended" : "Something failed"} data-testid="error-alert">
+    <Notice tone="error" mb="md" title={signedOut ? "Your session ended" : "Something failed"} data-testid="error-alert" action={beside ? { none: "beside" } : controls}>
       <Stack gap="xs">
         <Text size="sm">{signedOut ? "The console could not read this page because you are no longer signed in." : error}</Text>
-        {!signedOut && <SettingLink field={named} />}
         {message && message !== error ? <Details>{message}</Details> : null}
-        {signedOut ? (
-          <Group gap="xs">
-            <Button size="compact-sm" variant="white" color="red" onClick={() => window.dispatchEvent(new Event(SIGNED_OUT))}>Sign in again</Button>
-            <Text size="xs">After you sign in, you return to this page.</Text>
-          </Group>
-        ) : (
-          <>
-            {typeof next === "string" ? <Text size="xs">{next}</Text> : next}
-            <Group gap="xs">
-              {retry && <Button size="compact-sm" variant="white" color="red" onClick={() => window.location.reload()}>Reload to try again</Button>}
-              {readsLogs ? (
-                <Text size="xs">
-                  If it fails again, <Anchor component={Link} to={`/sysadmin/logs?q=${encodeURIComponent(error.slice(0, 60))}&minutes=60`} size="xs">Sysadmin, Logs</Anchor>{" "}
-                  has the warning that names it.
-                </Text>
-              ) : (
-                <Text size="xs">If it fails again, ask an admin to find its warning on the Logs page.</Text>
-              )}
-            </Group>
-          </>
-        )}
+        {!signedOut && (typeof next === "string" ? <Text size="xs">{next}</Text> : next)}
+        {beside && where}
       </Stack>
     </Notice>
   );

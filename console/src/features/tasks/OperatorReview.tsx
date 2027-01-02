@@ -83,10 +83,29 @@ export function OperatorReview({ task, rounds }: { task: Task; rounds: ReviewRou
     }));
   const edit = (i: number, change: Partial<Own>) => setOwn((now) => now.map((f, n) => (n === i ? { ...f, ...change } : f)));
 
+  const controls = (
+    <>
+      {waiting && (
+        <>
+          <ActionButton size="xs" color="orange" action={asking} disabled={busy || !asks} doing="Submitting…" run={verdict(false)}>
+            Submit: changes needed ({asks})
+          </ActionButton>
+          <ActionButton size="xs" color="teal" action={passing} disabled={busy || added.length > 0} doing="Submitting…" run={verdict(true)}>
+            Submit: no change needed
+          </ActionButton>
+          <Button size="xs" variant="default" onClick={() => setOwn((now) => [...now, { path: "", line: "", body: "" }])}>Add a finding</Button>
+        </>
+      )}
+      <ActionButton size="xs" variant="subtle" color="gray" action={releasing} disabled={busy} doing="Giving it back…" run={(run) => run(api.releaseReview(task.id))}>
+        Give the review back to the agent
+      </ActionButton>
+    </>
+  );
+
   // Its verdict and its release are served moves: drawn for whoever may approve the task's changes (access.ts Offered).
   return (
     <Offered>
-    <Notice tone="review" title={waiting ? `This review is waiting for ${who}'s verdict` : `${who} took over this review`} icon={<IconUserCheck size={18} />} mb="md" role="alert" data-testid="operator-review">
+    <Notice tone="review" title={waiting ? `This review is waiting for ${who}'s verdict` : `${who} took over this review`} icon={<IconUserCheck size={18} />} mb="md" role="alert" data-testid="operator-review" action={controls}>
       <Stack gap="sm">
         {!waiting ? (
           <Text size="sm">The agent's review is still running. When it finishes, {who} gives the verdict, starting from the agent's findings.</Text>
@@ -140,22 +159,8 @@ export function OperatorReview({ task, rounds }: { task: Task; rounds: ReviewRou
                 <Button size="compact-xs" variant="subtle" color="gray" mt={6} onClick={() => setOwn((now) => now.filter((_, n) => n !== i))}>Remove</Button>
               </Group>
             ))}
-            <Group gap="sm">
-              <Button size="xs" variant="default" onClick={() => setOwn((now) => [...now, { path: "", line: "", body: "" }])}>Add a finding</Button>
-              <ActionButton size="xs" color="orange" action={asking} disabled={busy || !asks} doing="Submitting…" run={verdict(false)}>
-                Submit: changes needed ({asks})
-              </ActionButton>
-              <ActionButton size="xs" color="teal" action={passing} disabled={busy || added.length > 0} doing="Submitting…" run={verdict(true)}>
-                Submit: no change needed
-              </ActionButton>
-            </Group>
           </>
         )}
-        <Group gap="sm">
-          <ActionButton size="xs" variant="subtle" color="gray" action={releasing} disabled={busy} doing="Giving it back…" run={(run) => run(api.releaseReview(task.id))}>
-            Give the review back to the agent
-          </ActionButton>
-        </Group>
       </Stack>
     </Notice>
     </Offered>

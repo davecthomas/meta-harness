@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Decisions } from "./Decisions";
 import { ModelProviders } from "./ModelProviders";
+import { secretManager } from "./secretManager";
 import { api, type MhEvent } from "../../api";
 import { DataTable, ErrorAlert, Facts, PageHeader, usePageTitle } from "../../components/ui";
 import { Details } from "../../components/Said";
@@ -101,7 +102,7 @@ export function CloudPage() {
           ...(where?.zone ? (where.servers ?? []).map((s) => [s.said, `https://console.cloud.google.com/compute/instancesDetail/zones/${where.zone}/instances/${s.name}?project=${p}`, `${s.name}: task sandboxes only`]) : []),
           ...(where?.region ? [["The edge", `https://console.cloud.google.com/run/detail/${where.region}/mh-edge?project=${p}`, "Cloud Run service mh-edge: the console and /v1 routing"]] : []),
           ["Logs", `https://console.cloud.google.com/logs/query?project=${p}`, "Logs Explorer for the project"],
-          ["Secrets", `https://console.cloud.google.com/security/secret-manager?project=${p}`, "Secret Manager: provider keys, the service key, GitHub App keys"],
+          ["Secrets", secretManager(p), "Secret Manager: provider keys, the service key, GitHub App keys"],
         ] as [string, string, string][])
       : []),
     ["Deploy runs", `${REPO_URL}/actions/workflows/deploy.yml`, "GitHub Actions: every deploy, its plan and its result"],
@@ -110,7 +111,7 @@ export function CloudPage() {
     <>
       <PageHeader title="Google Cloud" />
       <ErrorAlert error={error} />
-      {where && !p && <Notice tone="warning" mb="md">The edge did not report which Google Cloud project it runs in, so this page links only to the deploy runs.</Notice>}
+      {where && !p && <Notice tone="warning" mb="md" action={{ none: "elsewhere" }}>The edge did not report which Google Cloud project it runs in, so this page links only to the deploy runs.</Notice>}
       <SimpleGrid cols={{ base: 1, md: 2 }}>
         {links.map(([title, href, what]) => (
           <Paper key={title} p="md" withBorder>

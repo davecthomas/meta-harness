@@ -16,7 +16,7 @@ import { Failed } from "../../components/Failed";
 import { useAction } from "../../action";
 import { dollarInput, money, moneyShort, percent } from "../../display";
 import { Offered, useAccess } from "../../access";
-import { Notice, type Tone } from "../../components/Notice";
+import { Notice, type NoticeAction, type Tone } from "../../components/Notice";
 
 // A goal's budget in the console: where the goal stands against it, the two fields that say what it does when
 // it is reached, the alert for a goal past it, and the one-step Resume that raises it.
@@ -268,13 +268,11 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
 export function BudgetAlert({ goal, onResumed }: { goal: Goal; onResumed: () => void }) {
   const alert = budgetOf(goal);
   if (!alert.says) return null;
+  // A served move, drawn for whoever the server serves it (access.ts Offered). The goal's owner raises it for anyone else.
+  const raise: NoticeAction = goal.moves?.includes("raise_budget") ? <Offered><ResumeBudget goalId={goal.id} goal={goal} onResumed={onResumed} size="xs" /></Offered> : { none: "elsewhere" };
   return (
-    <Notice tone={BUDGET_TONES[alert.state] ?? "info"} title={alert.title} icon={<IconCoin size={18} />} mb="md" role="alert" data-testid="budget-alert">
-      <Stack gap="sm" align="flex-start">
-        <Text size="sm">{alert.says}</Text>
-        {/* A served move, drawn for whoever the server serves it (access.ts Offered). */}
-        {goal.moves?.includes("raise_budget") && <Offered><ResumeBudget goalId={goal.id} goal={goal} onResumed={onResumed} size="xs" /></Offered>}
-      </Stack>
+    <Notice tone={BUDGET_TONES[alert.state] ?? "info"} title={alert.title} icon={<IconCoin size={18} />} mb="md" role="alert" data-testid="budget-alert" action={raise}>
+      <Text size="sm">{alert.says}</Text>
     </Notice>
   );
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Anchor, Box, Group, List } from "@mantine/core";
+import { Anchor, Box, List } from "@mantine/core";
 import type { Action, Run } from "../../action";
 import type { GoalPlan, PlanQuestion } from "../../api";
 import { ActionButton } from "../../components/ActionButton";
@@ -44,6 +44,8 @@ function ofGap(gap: string, choices: string[], again: string): PlanQuestion {
   };
 }
 
+const TITLE = "Read these before you decide";
+
 // The questions, a few at most in view, inside the decision's own box and over its buttons (DecisionBar), so they are
 // read before the plan is approved. Not every one is a question, so the list is not called that.
 // answers: what each button runs. None for a reader who may not change the goal, who sees no button.
@@ -51,9 +53,8 @@ export function Questions({ questions, settleAll = "", action, answers }: { ques
   const [all, setAll] = useState(false);
   if (!questions.length) return null;
   const shown = all ? questions : questions.slice(0, SHOWN_BEFORE_COUNTING);
-  const gaps = questions.flatMap((question) => (question.gap && question.buttons.some((button) => button.action === "settle_gap") ? [question.gap] : []));
-  return (
-    <Notice tone="warning" p="sm" title="Read these before you decide" data-testid="plan-questions">
+  const list = (
+    <>
       <List size="sm" spacing={4}>
         {/* Keyed by the question, so an answer typed on one stays when another is settled. */}
         {shown.map((question) => (
@@ -64,11 +65,23 @@ export function Questions({ questions, settleAll = "", action, answers }: { ques
         ))}
       </List>
       {questions.length > shown.length && <Anchor component="button" size="sm" mt={4} onClick={() => setAll(true)}>Show the other {questions.length - shown.length}</Anchor>}
-      {answers && settleAll && (
-        <Group justify="flex-end" mt={6}>
-          <ActionButton size="xs" variant="default" action={action} doing="Saving…" run={(run) => answers.onSettleAll(gaps, run)}>{settleAll}</ActionButton>
-        </Group>
-      )}
-    </Notice>
+    </>
+  );
+  // A reader who may not change the goal reads the questions, and its owner answers them.
+  if (!answers) return <Notice tone="warning" p="sm" title={TITLE} data-testid="plan-questions" action={{ none: "elsewhere" }}>{list}</Notice>;
+  const gaps = questions.flatMap((question) => (question.gap && question.buttons.some((button) => button.action === "settle_gap") ? [question.gap] : []));
+  return (
+    <Notice
+      tone="warning"
+      p="sm"
+      title={TITLE}
+      data-testid="plan-questions"
+      action={
+        <>
+          <Box w="100%">{list}</Box>
+          {settleAll && <ActionButton size="xs" variant="default" action={action} doing="Saving…" run={(run) => answers.onSettleAll(gaps, run)}>{settleAll}</ActionButton>}
+        </>
+      }
+    />
   );
 }

@@ -910,9 +910,14 @@ export function NewGoal({ conversation = talk }: { conversation?: Conversation }
                   : `${startLabel} starts ${startsFirst}. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`}
               </Text>
               {permission.map((need) => (
-                <Notice key={need.scope} tone="warning" title="A GitHub permission is missing" data-testid="goal-permission">
-                  <Text size="sm" mb={6}>{need.what}</Text>
-                  <NeedButton need={need} planning={false} goalId="" label={null} onDone={() => undefined} />
+                <Notice
+                  key={need.scope}
+                  tone="warning"
+                  title="A GitHub permission is missing"
+                  data-testid="goal-permission"
+                  action={<NeedButton need={need} planning={false} goalId="" label={null} onDone={() => undefined} />}
+                >
+                  <Text size="sm">{need.what}</Text>
                 </Notice>
               ))}
               {permissionUnread && (
@@ -921,13 +926,20 @@ export function NewGoal({ conversation = talk }: { conversation?: Conversation }
                 </Text>
               )}
               {(saver.failed || shownError) && (
-                <Notice tone="error" title={saver.failed && !saver.failed.answered ? "Muxxy may have saved the goal" : "The goal was not saved"} data-testid="goal-not-saved">
+                <Notice
+                  tone="error"
+                  title={saver.failed && !saver.failed.answered ? "Muxxy may have saved the goal" : "The goal was not saved"}
+                  data-testid="goal-not-saved"
+                  action={
+                    // A goal works on GitHub as its creator: the ask comes with the button that connects.
+                    notSaved.includes("connect your GitHub account") ? <ConnectButton />
+                    : notSaved.includes("add a model key first") ? <Button component={Link} to="/settings" size="xs">Open Settings</Button>
+                    : { none: "beside" }
+                  }
+                >
                   {/* A failed save says what to do next: after no answer, check before saving again. */}
                   {saver.failed ? <Failed failure={saver.failed} /> : <Text size="sm">{shownError}</Text>}
-                  {/* A goal works on GitHub as its creator: the ask comes with the button that connects. */}
-                  {notSaved.includes("connect your GitHub account") && <ConnectButton />}
                   <CeilingRefused said={notSaved} />
-                  {notSaved.includes("add a model key first") && <Button component={Link} to="/settings" size="xs" mt={6}>Open Settings</Button>}
                   {!saver.failed && <Text size="sm" mt={4}>Nothing was created. Fix the problem above, then save again.</Text>}
                 </Notice>
               )}

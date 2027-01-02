@@ -74,9 +74,8 @@ function Unchangeable({ goal, says, testId }: { goal: Goal; says: string; testId
     <>
       <Trail goal={goal} />
       <Title order={1} size="h2" mb="lg">{goalTitle(goal)}</Title>
-      <Notice tone="quiet" data-testid={testId}>
-        <Text size="sm" mb={6}>{says}</Text>
-        <Anchor component={Link} to={`/goals/${goal.id}`} size="sm">Open the goal's page</Anchor>
+      <Notice tone="quiet" data-testid={testId} action={<Anchor component={Link} to={`/goals/${goal.id}`} size="sm">Open the goal's page</Anchor>}>
+        <Text size="sm">{says}</Text>
       </Notice>
     </>
   );
@@ -360,7 +359,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
           <Button variant="default" disabled={saver.busy} onClick={() => unsaved.confirm(() => navigate(`/goals/${goal.id}`))}>Cancel</Button>
         </Group>
         {saver.failed && (
-          <Notice tone="error" title="The goal was not changed" data-testid="goal-not-changed" maw={960}>
+          <Notice tone="error" title="The goal was not changed" data-testid="goal-not-changed" maw={960} action={{ none: "beside" }}>
             <Failed failure={saver.failed} />
             <CeilingRefused said={saver.failed.said} />
           </Notice>

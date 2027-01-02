@@ -339,11 +339,10 @@ export function IssuesPicker(props: {
           rightSection={busyFinding ? <Loader size="xs" aria-label="Searching" /> : undefined}
         />
         {failed && (
-          <Notice tone="warning" title="The issues could not be read">
-            <Stack gap="xs" align="flex-start">
+          <Notice tone="warning" title="The issues could not be read" action={<Button size="xs" variant="default" onClick={again}>Try again</Button>}>
+            <Stack gap="xs">
               <Text size="sm">{failed}</Text>
               {list && <Text size="sm">{`These were read ${ago(Date.now() - list.age_seconds * 1000)}.`}</Text>}
-              <Button size="xs" variant="default" onClick={again}>Try again</Button>
             </Stack>
           </Notice>
         )}

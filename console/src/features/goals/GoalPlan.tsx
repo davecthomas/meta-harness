@@ -173,12 +173,19 @@ function DraftCard({ draft, index, onEdit, onRemove, picked, onPick, stand }: { 
         {open && text && <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{text}</Text>}
         {checks !== null ? (
           open && (
-            <Notice tone="good" title="Acceptance checks" p="xs">
+            <Paper withBorder p="xs">
+              <Text size="sm" fw={600}>Acceptance checks</Text>
               <Text size="sm" ff="monospace" style={{ whiteSpace: "pre-wrap" }}>{checks || "(none listed)"}</Text>
-            </Notice>
+            </Paper>
           )
         ) : (
-          <Notice tone="ask" p="xs">No acceptance checks: the body needs a "## Acceptance checks" section.</Notice>
+          <Notice
+            tone="ask"
+            p="xs"
+            action={onEdit ? <Button size="compact-xs" variant="default" onClick={onEdit} aria-label={`Edit ${draft.draft_id} to add its checks`}>Edit</Button> : { none: "beside" }}
+          >
+            No acceptance checks: the body needs a "## Acceptance checks" section.
+          </Notice>
         )}
         {(draft.depends_on.length > 0 || draft.labels.length > 0) && (
           <Group gap="xs">
@@ -319,6 +326,18 @@ export function useTrackNewTasks(): [boolean, (track: boolean) => void] {
   const [chosen, setChosen] = useState<boolean | null>(null);
   return [chosen ?? configured, setChosen];
 }
+
+// A list with what was taken out of it back where it was, and what changed since kept.
+function withBack<T>(now: T[], before: T[], taken: string[], id: (one: T) => string): T[] {
+  const kept = new Map(now.map((one) => [id(one), one]));
+  return [
+    ...before.flatMap((one) => kept.get(id(one)) ?? (taken.includes(id(one)) ? [one] : [])),
+    ...now.filter((one) => !before.some((was) => id(was) === id(one))),
+  ];
+}
+
+// An edit, or null when it is the saved version again: there is then nothing to save.
+const unlessSaved = <T,>(edit: T[], saved: T[]): T[] | null => (JSON.stringify(edit) === JSON.stringify(saved) ? null : edit);
 
 // embedded: the section is part of the Plan page, which draws the plan's decision and its changes itself: the
 // section then shows the tasks alone, with no Approve or Plan again of its own. onShown: told each plan read.
@@ -472,7 +491,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const change = (next: PlanDraft[]) => setEdited(next);
   const base = edited ?? plan?.drafts ?? [];
   const picks = picked.filter((id) => base.some((d) => d.draft_id === id));
-  // Removes tasks in one step, as an edit of the next version. Decisions that named them stop naming them.
+  // Removes tasks in one step, as an edit of the next version. Decisions that named them stop naming them. Returns what
+  // undoes it: the tasks, the decision and the names are back, and an edit made since stays.
   const removeDrafts = (ids: string[], decided?: { ref: string; decision: PlanDecision }) => {
     change(base.filter((d) => !ids.includes(d.draft_id)));
     const was = editedItems ?? plan?.items ?? [];
@@ -487,6 +507,24 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       );
     }
     setPicked((was) => was.filter((id) => !ids.includes(id)));
+    const savedDrafts = plan?.drafts ?? [];
+    const savedItems = plan?.items ?? [];
+    return () => {
+      setEdited((now) => unlessSaved(withBack(now ?? savedDrafts, base, ids, (d) => d.draft_id), savedDrafts));
+      setEditedItems((now) => unlessSaved(
+        (now ?? savedItems).map((i) => {
+          const before = was.find((one) => one.ref === i.ref);
+          if (!before) return i;
+          return {
+            ...i,
+            ...(decided && i.ref === decided.ref ? { decision: before.decision } : {}),
+            replaced_by: withBack(i.replaced_by, before.replaced_by, ids, (id) => id),
+            depends_on: withBack(i.depends_on, before.depends_on, ids, (id) => id),
+          };
+        }),
+        savedItems,
+      ));
+    };
   };
   const pick = (id: string, on: boolean) => setPicked((was) => (on ? [...was, id] : was.filter((x) => x !== id)));
   // Whether the plan may be approved is its decision's: it offers Approve, as a button or beside a running review.
@@ -538,7 +576,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           plan says it is approving, the Plan tab's decision bar above says how many tasks exist so far (barSays):
           said there once, not here too. */}
       {approving && !(barSays && shown.approving) && (
-        <Notice tone="info" mb="md" title="Starting the goal" data-testid="approve-progress" role="status">
+        <Notice tone="info" mb="md" title="Starting the goal" data-testid="approve-progress" role="status" action={{ none: "ends" }}>
           <Group gap="xs">
             <Loader size="xs" />
             <Text size="sm">
@@ -563,7 +601,13 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       {drafting && (
         // What the planner is doing is the decision's sentence (planner/actions.py): the run writing the plan, or
         // the step Muxxy is on once it ended. On the Plan tab the decision bar above says it (barSays).
-        <Notice tone="info" mb="md" title={barSays ? undefined : shown.decision?.says} data-testid="plan-drafting">
+        <Notice
+          tone="info"
+          mb="md"
+          title={barSays ? undefined : shown.decision?.says}
+          data-testid="plan-drafting"
+          action={<Anchor component={Link} to={`/tasks/${shown.planning_task_id}`} size="sm">{OPEN_RUN}</Anchor>}
+        >
           <Group gap="xs">
             <Loader size="xs" />
             <Text size="sm">
@@ -572,7 +616,6 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                   goal plans again and approves its plan itself. */}
               <TicketText>{shown.decision?.note ?? ""}</TicketText>
             </Text>
-            <Anchor component={Link} to={`/tasks/${shown.planning_task_id}`} size="sm">{OPEN_RUN}</Anchor>
           </Group>
         </Notice>
       )}
@@ -600,35 +643,48 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           <ModelCall call={plan.provenance} />
           </Stack>
           {shown.applied_fix && !dirty && !embedded && !locked && (
-            <Notice tone="info" title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`} data-testid="plan-applied-fix">
-              <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
-                <div style={{ flex: "1 1 280px" }}><FixFacts need={shown.applied_fix} /></div>
-                <CommandButton command={PLAN.undo_fix} given={{ goal: goal.id }} size="xs" variant="default" action={changing} doing="Undoing…" onDone={changed} />
-              </Group>
+            <Notice
+              tone="info"
+              title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`}
+              data-testid="plan-applied-fix"
+              action={<CommandButton command={PLAN.undo_fix} given={{ goal: goal.id }} size="xs" variant="default" action={changing} doing="Undoing…" onDone={changed} />}
+            >
+              <FixFacts need={shown.applied_fix} />
             </Notice>
           )}
           {dirty && (
-            <Notice tone="warning" title="Edits not saved yet">
-              <Group gap="sm">
-                <Text size="sm">Saving makes version {plan.version + 1}. You can approve the plan once it is saved.</Text>
-                <ActionButton size="xs" action={changing} doing="Saving…" run={save}>Save as version {plan.version + 1}</ActionButton>
-                <Button
-                  size="xs"
-                  variant="default"
-                  onClick={() => {
-                    setEdited(null);
-                    setEditedItems(null);
-                    setPicked([]);
-                  }}
-                >
-                  Discard
-                </Button>
-              </Group>
+            <Notice
+              tone="warning"
+              title="Edits not saved yet"
+              action={
+                <>
+                  <ActionButton size="xs" action={changing} doing="Saving…" run={save}>Save as version {plan.version + 1}</ActionButton>
+                  <Button
+                    size="xs"
+                    variant="default"
+                    onClick={() => {
+                      setEdited(null);
+                      setEditedItems(null);
+                      setPicked([]);
+                    }}
+                  >
+                    Discard
+                  </Button>
+                </>
+              }
+            >
+              <Text size="sm">Saving makes version {plan.version + 1}. You can approve the plan once it is saved.</Text>
             </Notice>
           )}
           {/* While the planner writes a new version, the last one's problems are being fixed: nothing to read here. */}
           {!dirty && !drafting && !plan.already_done && reasons.length > 0 && (
-            <Notice tone={muxxyReplans ? "info" : "error"} title={muxxyReplans ? "This version had problems. Muxxy is planning again." : "This plan can't be approved yet"} role="alert" data-testid="plan-invalid">
+            <Notice
+              tone={muxxyReplans ? "info" : "error"}
+              title={muxxyReplans ? "This version had problems. Muxxy is planning again." : "This plan can't be approved yet"}
+              role="alert"
+              data-testid="plan-invalid"
+              action={muxxyReplans ? { none: "ends" } : offers("replan") ? <Button size="xs" variant="default" onClick={() => setAsking("replan")}>Ask for a new plan</Button> : { none: "elsewhere" }}
+            >
               <List size="sm" spacing={2}>{reasons.map((reason) => <List.Item key={reason}>{reason}</List.Item>)}</List>
             </Notice>
           )}
@@ -641,7 +697,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {issues.length > 0 && (
             <div>
               <SubTitle>The goal's issues</SubTitle>
-              <IssueDecisions issues={issues} items={items} drafts={base} progress={progress} onChange={locked ? undefined : setEditedItems} onRemoveDrafts={locked ? undefined : removeDrafts} />
+              {/* Drawn afresh for each version, so a switch saved with the last one is no longer offered its Undo. */}
+              <IssueDecisions key={plan.version} issues={issues} items={items} drafts={base} progress={progress} onChange={locked ? undefined : setEditedItems} onRemoveDrafts={locked ? undefined : removeDrafts} />
             </div>
           )}
           {(drafts.length > 0 || issues.length > 0) && !plan.already_done && (
@@ -765,7 +822,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {base.length > 0 && untracked && (
             <Text size="sm" c="dimmed">This goal has no issue tracker, so its tasks exist only in Muxxy.</Text>
           )}
-          {stopped && <Notice tone="error" title="The plan was not approved" role="alert" data-testid="approve-error"><Text size="sm">{stopped}</Text></Notice>}
+          {stopped && <Notice tone="error" title="The plan was not approved" role="alert" data-testid="approve-error" action={{ none: "beside" }}><Text size="sm">{stopped}</Text></Notice>}
           <Group justify="flex-end" align="flex-start">
             <Button variant="default" onClick={() => setAsking(null)}>Not yet</Button>
             <ActionButton color="teal" action={approver} doing="Approving…" run={approval(untracked ? false : track)}>{PLAN.approve.asks.confirm}</ActionButton>

@@ -4,11 +4,12 @@ import { Link } from "react-router-dom";
 import { Button, Checkbox, Group, List, Loader, Modal, Paper, Stack, Text } from "@mantine/core";
 import { api, type IssueProgress } from "../../api";
 import { ReadFailed } from "../../components/ReadFailed";
-import { Failed } from "../../components/Failed";
+import { Failed, ISSUE_TRACKERS } from "../../components/Failed";
 import { Said } from "../../components/Said";
 import { fresh, useData } from "../../data";
 import { useAction } from "../../action";
 import { Notice } from "../../components/Notice";
+import { changeLink } from "./changeLink";
 
 // The goal's issues that stay where they are because they are not in the status their project needs. The
 // planner decides which those are (planner/ready.py).
@@ -88,7 +89,7 @@ function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: ()
           </>
         )}
         {notMoved.length > 0 && (
-          <Notice tone="error" role="alert" data-testid="not-moved">
+          <Notice tone="error" role="alert" data-testid="not-moved" action={{ none: "beside" }}>
             <Text size="sm">These didn't move, so they still wait:</Text>
             <List size="sm" spacing={2}>
               {notMoved.map((item) => (
@@ -100,7 +101,7 @@ function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: ()
           </Notice>
         )}
         {unplanned && (
-          <Notice tone="warning">
+          <Notice tone="warning" action={<Button size="xs" variant="default" component={Link} to={changeLink(goalId, 3)}>Add issues</Button>}>
             Your choice is saved. The goal has no issues left to plan, so it hasn't started. Add issues to it, then start it.
           </Notice>
         )}
@@ -140,7 +141,7 @@ export function NotReadyIssues({ goalId, issues, readOnly, onChanged }: { goalId
       <Group justify="space-between" mb="xs">
         <Text fw={600}>Issues that aren't ready ({waiting.length})</Text>
         <Group gap="xs">
-          {unset && <Button size="xs" variant="default" component={Link} to="/config?kind=trackers">Open Issue trackers</Button>}
+          {unset && <Button size="xs" variant="default" component={Link} to={ISSUE_TRACKERS.to}>{ISSUE_TRACKERS.label}</Button>}
           {!readOnly && choosable(issues).length > 0 && <ChooseIssues goalId={goalId} onDone={onChanged} />}
         </Group>
       </Group>

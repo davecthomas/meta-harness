@@ -79,7 +79,7 @@ export function ReviewDialog(props: {
     <Modal opened onClose={() => !saving.busy && props.onClose()} title={`Save version ${number(props.version + 1)}`} size="xl">
       <Stack gap="md">
         {(props.reasons ?? []).length > 0 && (
-          <Notice tone="error" title="Not saved: Muxxy refused this version" data-testid="review-refused">
+          <Notice tone="error" title="Not saved: Muxxy refused this version" data-testid="review-refused" action={{ none: "beside" }}>
             <List size="sm" spacing={4}>{props.reasons!.map((r) => <List.Item key={r}>{r}</List.Item>)}</List>
             <Text size="sm" mt="xs">Go back to editing, fix each problem listed above, and save again. Your changes are still here.</Text>
           </Notice>
@@ -110,7 +110,7 @@ export function ReviewDialog(props: {
         {props.notes}
         <TextInput label="Note" description="Shown in the version history." value={props.note} onChange={(e) => props.onNote(e.currentTarget.value)} />
         {stopped && (
-          <Notice tone="error" title="Fix these before you save" data-testid="review-problems">
+          <Notice tone="error" title="Fix these before you save" data-testid="review-problems" action={{ none: "beside" }}>
             <List size="sm" spacing={4}>{props.problems!.map((problem) => <List.Item key={problem}>{problem}</List.Item>)}</List>
           </Notice>
         )}

@@ -36,7 +36,7 @@ export function ConnectPage() {
   let shown;
   if (!request || (!found && status === NOT_READABLE)) {
     shown = (
-      <Notice tone="quiet" maw={720} title="Start again from the app" data-testid="connect-start-again">
+      <Notice tone="quiet" maw={720} title="Start again from the app" data-testid="connect-start-again" action={{ none: "elsewhere" }}>
         <Text size="sm">
           {request ? "This request to connect an app has expired or was changed." : "This address holds no request to connect an app."} Go back to the app and connect it again.
         </Text>
@@ -52,7 +52,7 @@ export function ConnectPage() {
           <Text size="sm">Your browser goes back to <b>{found.host}</b> once you choose.</Text>
           <Text size="sm" c="dimmed">The app gave the name {found.app} itself. Muxxy cannot check it.</Text>
           {found.this_computer && (
-            <Notice tone="warning" data-testid="connect-this-computer">
+            <Notice tone="warning" data-testid="connect-this-computer" action={{ none: "beside" }}>
               <Text size="sm">This app runs on this computer. Go on only if you started connecting it just now.</Text>
             </Notice>
           )}

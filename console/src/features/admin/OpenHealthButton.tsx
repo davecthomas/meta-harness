@@ -4,6 +4,6 @@ import { Link } from "react-router-dom";
 import { Button } from "@mantine/core";
 
 // The button that opens the Muxxy Health page. The label lives here.
-export function OpenHealthButton({ mt }: { mt?: string }) {
-  return <Button size="xs" variant="default" component={Link} to="/sysadmin/health" mt={mt}>Open Muxxy Health</Button>;
+export function OpenHealthButton() {
+  return <Button size="xs" variant="default" component={Link} to="/sysadmin/health">Open Muxxy Health</Button>;
 }

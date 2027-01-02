@@ -50,15 +50,20 @@ export function conditionWords(condition: Condition): string {
   return `${say(condition.says)}${condition.since ? ` Since ${dateTimeWithZone(condition.since)}.` : ""}`;
 }
 
+// The link the planner serves with it is what the reader can do. One with none ends by itself, as an outage does.
 function ConditionNotice({ condition }: { condition: Condition }) {
+  const { url, label } = condition;
   return (
-    <Notice tone={condition.tone} mb="md" icon={<IconCloudOff size={18} />} role="status" data-testid="condition" data-condition={condition.key}>
-      <Text size="sm">
-        {conditionWords(condition)}
-        {condition.url && /^https?:/.test(condition.url) && (
-          <> <Anchor href={condition.url} target="_blank" rel="noreferrer" size="sm">{condition.label || "See its status"}</Anchor></>
-        )}
-      </Text>
+    <Notice
+      tone={condition.tone}
+      mb="md"
+      icon={<IconCloudOff size={18} />}
+      role="status"
+      data-testid="condition"
+      data-condition={condition.key}
+      action={url && /^https?:/.test(url) ? <Anchor href={url} target="_blank" rel="noreferrer" size="sm">{label || "See its status"}</Anchor> : { none: "ends" }}
+    >
+      <Text size="sm">{conditionWords(condition)}</Text>
     </Notice>
   );
 }

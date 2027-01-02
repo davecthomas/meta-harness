@@ -39,7 +39,7 @@ export function ConfirmDialog(props: {
       <Stack gap="md">
         <Text size="sm" component="div">{says}</Text>
         {failed && (
-          <Notice tone="error" title={failed.partly ? "Only part of it happened" : failed.answered ? "That did not happen" : "No answer came back"} data-testid="confirm-failed">
+          <Notice tone="error" title={failed.partly ? "Only part of it happened" : failed.answered ? "That did not happen" : "No answer came back"} data-testid="confirm-failed" action={{ none: "beside" }}>
             <Text size="sm">{failed.said}</Text>
             {failed.more && <Details>{failed.more}</Details>}
             <Text size="sm" mt={4}>

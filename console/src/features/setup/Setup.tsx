@@ -2,10 +2,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Button, Center, Grid, Group, Loader, Paper, Stack, Text, ThemeIcon, Title, UnstyledButton } from "@mantine/core";
 import { IconArrowLeft, IconArrowRight, IconCheck } from "@tabler/icons-react";
+import { useAccess } from "../../access";
 import { api, type UserSettings } from "../../api";
 import { ReadFailed } from "../../components/ReadFailed";
 import { usePageTitle } from "../../components/ui";
-import { Failed } from "../../components/Failed";
+import { Failed, ISSUE_TRACKERS } from "../../components/Failed";
 import { Refreshing } from "../../components/Refreshing";
 import { ConnectButton } from "../github/GitHubConnect";
 import { RepoPick } from "../goals/RepoPick";
@@ -91,6 +92,7 @@ function WorkspaceStep({ found, place }: { found: Found; place: Place | null }) 
     }, run);
   const mine = place ? planner.tracker_settings?.[place.scheme] : undefined;
   const pickup = usePickup(place, found.settings);
+  const choosesPickup = useAccess().changes("trackers");
 
   return (
     <>
@@ -117,9 +119,14 @@ function WorkspaceStep({ found, place }: { found: Found; place: Place | null }) 
               <Text size="sm" fw={500} mb={4}>{place.title} project</Text>
               <TrackerChoice scheme={place.scheme} setting="project" label={`${place.title} project`} value={mine?.project ?? null} fallback={place.fallback} onCommit={saveTracker("project")} />
               {pickup?.state === "unset" && (
-                <Notice tone="warning" mt="xs" data-testid="no-pickup-status">
+                <Notice
+                  tone="warning"
+                  mt="xs"
+                  data-testid="no-pickup-status"
+                  action={choosesPickup ? <Button size="xs" variant="default" component={Link} to={ISSUE_TRACKERS.to}>{ISSUE_TRACKERS.label}</Button> : { none: "elsewhere" }}
+                >
                   <Text size="sm">{pickup.said}</Text>
-                  <Text size="sm">Ask a sysadmin to choose one.</Text>
+                  {!choosesPickup && <Text size="sm">Ask a sysadmin to choose one.</Text>}
                 </Notice>
               )}
             </div>

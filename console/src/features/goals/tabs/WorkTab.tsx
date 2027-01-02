@@ -142,12 +142,12 @@ export function WorkTab(props: GoalTabProps) {
         Issues and tasks
       </SectionTitle>
       {needsError && (
-        <Notice tone="warning" title="What needs you could not be read" mb="sm">
-          <Group gap="sm"><Text size="sm">{`Until Muxxy can read that list, no issue shows under Needs attention: ${needsError}`}</Text><Button size="xs" variant="default" onClick={readNeedsAgain}>Try again</Button></Group>
+        <Notice tone="warning" title="What needs you could not be read" mb="sm" action={<Button size="xs" variant="default" onClick={readNeedsAgain}>Try again</Button>}>
+          <Text size="sm">{`Until Muxxy can read that list, no issue shows under Needs attention: ${needsError}`}</Text>
         </Notice>
       )}
       {changes && !heldBy(goal) && <UnstickGoal goalId={goal.id} onChanged={() => reload()} />}
-      {progress && <GoalFailures issues={progress} tasks={tasks} need={servedNeed(goalNeeds)} ended={!open} onChanged={() => reload()} />}
+      {progress && <GoalFailures goal={goal} issues={progress} tasks={tasks} need={servedNeed(goalNeeds)} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!changes} onChanged={() => reload()} />}
       {counted.length > 0 && <GoalProgress issues={counted} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} moved={moved.length} onSpend={() => showSpend()} />}
       <ListBox
