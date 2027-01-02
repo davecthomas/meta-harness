@@ -219,12 +219,15 @@ def tiers(tiers_document: dict[str, Any], mine: dict[str, Any] | None = None) ->
 
 
 def coding(tiers_document: dict[str, Any], providers: list[str] | None) -> dict[str, Any]:
-    """What a person picks their coding models from on Settings: each kind of task with its description and Muxxy's
-    choice for it, and the models they may pick for any of them.
+    """What a person picks their coding models from on Settings: each kind of task with its description, Muxxy's
+    choice for it, the sysadmin's models for it in the order tried, and the models it may be too much for; and the
+    models they may pick for any of them.
 
     Muxxy's choice is the first model of the sysadmin's list for the tier that the person's keys can run, and None
-    when they can run none. The models are every one the tiers name, each once. providers: the ones the person has a
-    key for, whose models alone are offered. None when the deployment's keys pay, and every model is."""
+    when they can run none. The models are every one the tiers name, each once. A tier's `weaker` are the models the
+    sysadmin lists for easier tiers alone, each with the tiers that list it: a person may pick one, and Settings
+    warns them. The sysadmin's own lists decide it, so nothing here ranks a model. providers: the ones the person has
+    a key for, whose models alone are offered. None when the deployment's keys pay, and every model is."""
 
     def runs(models: list[str]) -> list[str]:
         return models if providers is None else ai_models.for_providers(models, providers)
@@ -235,13 +238,24 @@ def coding(tiers_document: dict[str, Any], providers: list[str] | None) -> dict[
         for tier in tiers_document.get("tiers") or []
         if isinstance(tier, dict)
     }
-    return {
-        "tiers": [
-            {"name": name, "description": described.get(name, ""), "choice": next(iter(runs(models)), None)}
-            for name, models in by_tier.items()
-        ],
-        "models": runs(list(dict.fromkeys(model for models in by_tier.values() for model in models))),
-    }
+    offered = runs(list(dict.fromkeys(model for models in by_tier.values() for model in models)))
+    # The tiers that list each model, easiest first, as the tiers are ordered.
+    listed = {model: [name for name, models in by_tier.items() if model in models] for model in offered}
+    easier: list[str] = []
+    tiers_of: list[dict[str, Any]] = []
+    for name, models in by_tier.items():
+        mine = runs(models)
+        tiers_of.append(
+            {
+                "name": name,
+                "description": described.get(name, ""),
+                "choice": next(iter(mine), None),
+                "models": mine,
+                "weaker": {model: of for model, of in listed.items() if set(of) <= set(easier)},
+            }
+        )
+        easier.append(name)
+    return {"tiers": tiers_of, "models": offered}
 
 
 def _kept(value: Any, was: Any) -> bool:

@@ -407,6 +407,11 @@ export function modelNames(models: readonly string[]): string {
   return [...new Set(models.map((model) => modelName(String(model))))].join(", ");
 }
 
+// The models tried after the first one, as they follow its name: ", then gpt-6.2-sol, gemini-4-neon". "" with none.
+export function thenModels(rest: readonly string[]): string {
+  return rest.length ? `, then ${modelNames(rest)}` : "";
+}
+
 // A sentence a service recorded, such as the reason of a status change, with each model in it named alone: "review
 // round 1 by harness:pi-review/claude:claude-opus-5-6 came back clean" reads "review round 1 by claude-opus-5-6 came
 // back clean". A record names a model by its pair, and a page that shows the record's words names it as a person does.

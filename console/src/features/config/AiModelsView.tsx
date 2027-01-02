@@ -7,7 +7,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { Notice } from "../../components/Notice";
 import { SectionTitle } from "../../components/ui";
 import { useData } from "../../data";
-import { modelName } from "../../display";
+import { modelName, thenModels } from "../../display";
 import type { ModelPlace } from "./api";
 import { Reasons } from "./ConfigViews";
 import { isTier, type ModelsDraft } from "./modelsDraft";
@@ -42,13 +42,13 @@ export function ModelWarnings({ draft, onPick }: { draft: ModelsDraft; onPick?: 
 function Job({ place, draft, listed }: { place: ModelPlace; draft: ModelsDraft; listed: Listed }) {
   const [opened, setOpened] = useState(false);
   const open = opened || draft.picking === place.at;
-  const [first, ...rest] = place.models.map(modelName);
+  const [first, ...rest] = place.models;
   return (
     <div className="mh-job" data-testid={`place-${place.at}`}>
       <UnstyledButton className="mh-job-head" aria-expanded={open} onClick={() => setOpened(!open)}>
         <Text span fw={600} size="sm">{place.name}</Text>
         <Text span size="sm" className="mh-job-models">
-          {first ? <><Text span fw={600} inherit>{first}</Text>{rest.length > 0 && `, then ${rest.join(", ")}`}</> : <Text span c="dimmed" inherit>{none(place)}</Text>}
+          {first ? <><Text span fw={600} inherit>{modelName(first)}</Text>{thenModels(rest)}</> : <Text span c="dimmed" inherit>{none(place)}</Text>}
         </Text>
         {open ? <IconChevronDown size={16} aria-hidden /> : <IconChevronRight size={16} aria-hidden />}
       </UnstyledButton>

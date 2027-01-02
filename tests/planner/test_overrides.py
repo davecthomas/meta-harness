@@ -208,11 +208,23 @@ def test_a_tier_saved_with_two_profiles_keeps_its_own_pairs_as_saved_after_the_p
 def test_muxxys_choice_is_the_first_model_of_the_tier_that_the_persons_keys_can_run():
     assert overrides.coding(TIERS, None) == {
         "tiers": [
-            {"name": "standard", "description": "Most work.", "choice": "claude:sonnet"},
-            {"name": "complex", "description": "", "choice": "claude:opus"},
+            {
+                "name": "standard",
+                "description": "Most work.",
+                "choice": "claude:sonnet",
+                "models": ["claude:sonnet", "openai-responses:luna"],
+                "weaker": {},
+            },
+            {
+                "name": "complex",
+                "description": "",
+                "choice": "claude:opus",
+                "models": ["claude:opus"],
+                "weaker": {"claude:sonnet": ["standard"], "openai-responses:luna": ["standard"]},
+            },
         ],
         "models": ["claude:sonnet", "openai-responses:luna", "claude:opus"],
-    }, "the deployment's keys pay: the first model of each tier, and every model the tiers name, each once"
+    }, "the deployment's keys pay: each tier's models in order, and every model the tiers name, each once"
 
     only_openai = overrides.coding(TIERS, ["openai"])
 
@@ -220,6 +232,25 @@ def test_muxxys_choice_is_the_first_model_of_the_tier_that_the_persons_keys_can_
         "an OpenAI model where the tier has one, and none where it has not"
     )
     assert only_openai["models"] == ["openai-responses:luna"], "only what their keys can run is offered"
+    assert [tier["models"] for tier in only_openai["tiers"]] == [["openai-responses:luna"], []], (
+        "the models tried leave out the ones their keys cannot run"
+    )
+
+
+def test_a_model_is_weaker_for_a_tier_only_when_easier_tiers_alone_list_it():
+    tiers = {
+        "tiers": [
+            {"name": "easy", "models": ["harness:lean/claude:haiku", "harness:lean/claude:sonnet"]},
+            {"name": "standard", "models": ["harness:lean/claude:opus", "harness:lean/claude:haiku"]},
+            {"name": "complex", "models": ["harness:careful/openai-responses:sol", "harness:careful/claude:sonnet"]},
+        ]
+    }
+
+    weaker = {tier["name"]: tier["weaker"] for tier in overrides.coding(tiers, None)["tiers"]}
+
+    assert weaker["easy"] == {}, "nothing is easier than the first tier"
+    assert weaker["standard"] == {}, "sonnet is listed for a harder tier too, and haiku for this one"
+    assert weaker["complex"] == {"claude:haiku": ["easy", "standard"], "claude:opus": ["standard"]}
 
 
 pytestmark_db = pytest.mark.db
@@ -399,8 +430,20 @@ def test_a_person_with_only_an_openai_key_sees_an_openai_model_as_muxxys_choice(
     assert asked == [ana], "her own keys decide"
     assert defaults["coding"] == {
         "tiers": [
-            {"name": "standard", "description": "Most work.", "choice": "openai-responses:luna"},
-            {"name": "complex", "description": "", "choice": None},
+            {
+                "name": "standard",
+                "description": "Most work.",
+                "choice": "openai-responses:luna",
+                "models": ["openai-responses:luna"],
+                "weaker": {},
+            },
+            {
+                "name": "complex",
+                "description": "",
+                "choice": None,
+                "models": [],
+                "weaker": {"openai-responses:luna": ["standard"]},
+            },
         ],
         "models": ["openai-responses:luna"],
     }

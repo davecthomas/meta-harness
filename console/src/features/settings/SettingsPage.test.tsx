@@ -313,13 +313,13 @@ test("anyone else reads that a sysadmin sets it, with no link", async () => {
   expect(await sysadminsRows(false)).toEqual([]);
 });
 
-// What GET /v1/me/defaults says of coding models: each kind of task with Muxxy's choice for it, and every model the
-// person may pick, in the sysadmin's order.
+// What GET /v1/me/defaults says of coding models: each kind of task with Muxxy's choice for it, its models in the order
+// tried and the ones listed for easier tasks alone, and every model the person may pick, in the sysadmin's order.
 const CODING = {
   tiers: [
-    { name: "easy", description: "Config, copy, a one-file edit", choice: "openai-responses:luna" },
-    { name: "standard", description: "A feature or fix in one place", choice: "claude:opus" },
-    { name: "complex", description: "Work that spans services", choice: "claude:opus" },
+    { name: "easy", description: "Config, copy, a one-file edit", choice: "openai-responses:luna", models: ["openai-responses:luna"], weaker: {} },
+    { name: "standard", description: "A feature or fix in one place", choice: "claude:opus", models: ["claude:opus", "claude:sonnet", "openai-responses:unlisted"], weaker: { "openai-responses:luna": ["easy"] } },
+    { name: "complex", description: "Work that spans services", choice: "claude:opus", models: ["claude:opus"], weaker: { "openai-responses:luna": ["easy"], "claude:sonnet": ["standard"], "openai-responses:unlisted": ["standard"] } },
   ],
   models: ["claude:opus", "claude:sonnet", "openai-responses:luna", "openai-responses:unlisted"],
 };
@@ -365,9 +365,70 @@ test("Coding models is first on Settings, with a menu on Muxxy's choice for each
   expect(document.body.querySelector("h2")?.textContent).toBe("Coding models");
   expect(section.textContent).toContain("Muxxy's choice is selected by default. You can change it based on what the sysadmin has made available.");
   expect(section.textContent).toContain("Easy tasksConfig, copy, a one-file edit");
-  expect(section.textContent).toContain("Prices are per 1 million tokens. If a model you pick can't run, Muxxy uses its own choice.");
+  expect(section.textContent).toContain("Prices are per 1 million tokens.");
   // A person never reads the harness profile a model runs on, nor the engine that calls it.
   expect(section.textContent).not.toMatch(/harness|openai-responses|claude:/);
+});
+
+// What is under a kind of task's menu: the line that names the models tried next, and a warning.
+const NEXT = /If it's unavailable, Muxxy tries [^.]+\./g;
+
+test("under each menu Settings names the models tried next, and the order follows a pick", async () => {
+  codingModels(undefined);
+
+  const standard = await menu("Standard tasks: Muxxy's choice");
+  const section = screen.getByTestId("coding-models");
+  // Easy and complex tasks have one model each, so nothing is tried after it.
+  expect(section.textContent?.match(NEXT)).toEqual(["If it's unavailable, Muxxy tries sonnet, then unlisted."]);
+
+  fireEvent.click(standard);
+  fireEvent.click(await option("Standard tasks", /^sonnet/));
+  await menu("Standard tasks: sonnet");
+  await waitFor(() => expect(section.textContent?.match(NEXT)).toEqual(["If it's unavailable, Muxxy tries opus, then unlisted."]));
+  // The sysadmin lists it for standard tasks too, so it brings no warning.
+  expect(section.textContent).not.toContain("The sysadmin chose");
+});
+
+test("a pick the sysadmin lists only for easier tasks is saved with a warning, and Muxxy's choice ends it", async () => {
+  const put = codingModels({ easy: ["openai-responses:luna"], standard: ["claude:sonnet"] });
+
+  fireEvent.click(await menu("Complex tasks: Muxxy's choice"));
+  const section = screen.getByTestId("coding-models");
+  expect(section.textContent).not.toContain("The sysadmin chose");
+  fireEvent.click(await option("Complex tasks", /^sonnet/));
+
+  const warning = "The sysadmin chose sonnet only for standard tasks. It may do worse on complex ones.";
+  await waitFor(() => expect(section.textContent).toContain(warning));
+  expect(put.at(-1).overrides.models.complex).toEqual(["claude:sonnet"]);
+  expect(section.textContent?.match(/The sysadmin chose/g)).toHaveLength(1);
+
+  fireEvent.click(await menu("Complex tasks: sonnet"));
+  fireEvent.click(await option("Complex tasks", /^Muxxy's choice/));
+  await waitFor(() => expect(section.textContent).not.toContain("The sysadmin chose"));
+});
+
+test("the order and the warning follow a pick while it is still being saved", async () => {
+  codingModels(undefined);
+  const complex = await menu("Complex tasks: Muxxy's choice");
+  const answers = globalThis.fetch;
+  // The save never lands.
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (init?.method === "PUT" ? new Promise(() => undefined) : answers(url, init)));
+
+  fireEvent.click(complex);
+  fireEvent.click(await option("Complex tasks", /^sonnet/));
+
+  await menu("Complex tasks: sonnet");
+  const section = screen.getByTestId("coding-models");
+  expect(section.textContent).toContain("If it's unavailable, Muxxy tries opus.");
+  expect(section.textContent).toContain("The sysadmin chose sonnet only for standard tasks.");
+});
+
+test("a service from before the order shows the menus with no line and no warning under them", async () => {
+  codingModels({ complex: ["claude:sonnet"] }, { ...CODING, tiers: CODING.tiers.map(({ name, description, choice }) => ({ name, description, choice })) });
+
+  await menu("Complex tasks: sonnet");
+  const section = screen.getByTestId("coding-models");
+  expect(section.textContent).not.toMatch(/If it's unavailable|The sysadmin chose/);
 });
 
 test("a regular user's Settings shows its Coding models menus, and reads none of the pages closed to them", async () => {
