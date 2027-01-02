@@ -11,6 +11,9 @@ import type { ModelsDraft } from "./modelsDraft";
 import type { Listed } from "./PlaceModels";
 
 const EMBEDDING_WARNING = "The first search after the switch rebuilds the embeddings of every goal it looks through. That search takes longer and costs more.";
+// A draft cannot carry a new embedding model: the service takes one only as a replacement, saved as a version of its
+// own (config/ai_models.py EMBEDDING_CHANGE). With other changes on the page, the row waits for them.
+const SAVES_ALONE = "Save or discard your changes first. This replacement saves by itself.";
 const COSTS = { less: "Costs less", same: "Same price", more: "Costs more" } as const;
 
 // When a model its provider is taking away stops working.
@@ -29,15 +32,18 @@ function titled(offers: ModelOffer[]): string {
   return `${models} can be replaced`;
 }
 
-function OfferRow({ offer, kinds, listed, replace, readOnly }: {
+function OfferRow({ offer, kinds, listed, replace, readOnly, staged }: {
   offer: ModelOffer;
   // The kinds of work the places that use the model need, which its price is written for.
   kinds: string[];
   listed: Listed;
   replace: (run: Run, swap: Record<string, string>) => Promise<void>;
   readOnly: boolean;
+  // Whether the page holds unsaved changes.
+  staged: boolean;
 }) {
   const [picked, setPicked] = useState("");
+  const waits = staged && kinds.includes("embedding");
   const priced = (prices: ModelPrices): PricedModel => ({ kinds, ...prices });
   const found = picked ? listed(picked) : undefined;
   const to = offer.to ?? (picked ? modelName(picked) : null);
@@ -83,9 +89,10 @@ function OfferRow({ offer, kinds, listed, replace, readOnly }: {
             <ModelMenu label={`Replace ${offer.model} with`} value={picked} empty="Pick a model" onChange={setPicked}
               models={offer.choices.map((value) => ({ value, listed: listed(value) }))} />
           ) : <Text size="sm">No active model can do this work. Add a provider's key, then reload this page.</Text>)}
-          <ActionButton doing="Replacing…" disabled={!offer.to && !picked} aria-label={`Replace ${offer.model} everywhere`} run={(run) => replace(run, swap)}>
+          <ActionButton doing="Replacing…" disabled={waits || (!offer.to && !picked)} aria-label={`Replace ${offer.model} everywhere`} run={(run) => replace(run, swap)}>
             Replace everywhere
           </ActionButton>
+          {waits && <Text size="sm">{SAVES_ALONE}</Text>}
         </div>
       )}
       {kinds.includes("embedding") && <Notice tone="warning" className="mh-offer-wide">{EMBEDDING_WARNING}</Notice>}
@@ -131,7 +138,7 @@ export function Offers({ draft, listed, replace, upToDate }: {
         )}
       </Group>
       {offers.map((offer) => (
-        <OfferRow key={offer.names.join()} offer={offer} kinds={kinds(offer)} listed={listed} replace={replace} readOnly={draft.readOnly} />
+        <OfferRow key={offer.names.join()} offer={offer} kinds={kinds(offer)} listed={listed} replace={replace} readOnly={draft.readOnly} staged={draft.staged} />
       ))}
     </Paper>
   );

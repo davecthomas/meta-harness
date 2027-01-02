@@ -231,7 +231,7 @@ export const configApi = {
   // The page's state for the saved version. A service from before the state answers none: the read fails, and the
   // store reads again.
   aiModels: () => read<AiModelsPage>("/v1/config/ai-models", { on: ["config"], until: (page) => nextSunset(page.state.offers) }, (page: AiModelsPage) => {
-    if (!page?.state) throw new Error("The answer holds no state.");
+    if (!page?.state) throw new Error("The server's answer lacks what this page shows. The server may be older than the page, as during an update. Try again in a minute.");
     return page;
   }),
   // The same state for a draft, with the draft as a save would store it. It saves nothing, so the store holds its

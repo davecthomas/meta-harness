@@ -35,9 +35,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
-function page(fake: FakeModels, access = accessOf({ roles: ["operator", "admin"], areas: { ai_models: "change" } })) {
+// refused: a path the service will not answer.
+function page(fake: FakeModels, access = accessOf({ roles: ["operator", "admin"], areas: { ai_models: "change" } }), refused = "") {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
-    fake.answer(url, init) ?? (url === "/v1/config" ? respond(KINDS) : url === "/v1/config/profiles" ? respond(PROFILES) : respond({ detail: "not stubbed" }, 404)));
+    (url === refused ? respond({ detail: "Not allowed" }, 403) : fake.answer(url, init))
+    ?? (url === "/v1/config" ? respond(KINDS) : url === "/v1/config/profiles" ? respond(PROFILES) : respond({ detail: "not stubbed" }, 404)));
   render(
     <MantineProvider theme={theme}>
       <AccessProvider value={access}>
@@ -91,6 +93,20 @@ test("the page has no Allowed models, no provider switch and no harness profile 
   expect(document.body.textContent?.replace(more.textContent ?? "", "")).not.toMatch(/pi-lean|pi-plan|pi-review|harness:/i);
   expect(within(more).getByText("Tools and limits")).toBeTruthy();
   expect(more.textContent).toContain("Plan a goalpi-plan");
+});
+
+test("a catalog that cannot be read leaves the models without prices, and they still pick", async () => {
+  const fake = page(fakeModels(), undefined, "/v1/config/catalog");
+
+  const easy = await place("tier:easy");
+  expect(names(easy)).toEqual(["1gemini-4-hydrogen"]);
+  fireEvent.click(easy.getByRole("button", { name: "Add a model to Easy tasks" }));
+  const open = await list("Add a model to Easy tasks");
+  expect(open.getAllByRole("option").every((option) => !/\$/.test(option.textContent ?? ""))).toBe(true);
+  fireEvent.click(open.getAllByRole("option")[0]);
+
+  await screen.findByText("1 change not saved yet");
+  expect(fake.drafts[0].document.router.tiers[0].models).toHaveLength(2);
 });
 
 test("a picker offers the place's choices with the newest version of each model first, and Show older versions reveals the rest", async () => {
@@ -227,6 +243,27 @@ test("a model going away says when, and one with no newer version is replaced by
   fireEvent.click((await list("Replace claude-sonnet-4 with")).getByRole("option", { name: /^gpt-6-sol/ }));
   fireEvent.click(row.getByRole("button", { name: "Replace claude-sonnet-4 everywhere" }));
   await waitFor(() => expect(fake.replaced).toEqual([{ replacements: { "claude:claude-sonnet-4": "openai-responses:gpt-6-sol" }, review: true }]));
+});
+
+test("with changes not saved yet, an embedding model's replacement waits for them, and the row says what to do", async () => {
+  const going: ModelOffer = {
+    ...NEWER, to: null, swap: {}, to_price: null, costs: null, standing: "deprecated", sunset_date: "2027-03-01", choices: ["openai-responses:gpt-6-sol"],
+    used_by: [{ at: "job:similar_goals", name: "Search goals" }],
+  };
+  const fake = page(fakeModels({ offers: () => [going] }));
+
+  const row = within(await screen.findByTestId("offer"));
+  expect(row.queryByText(/Save or discard your changes first/)).toBeNull();
+  fireEvent.click((await place("tier:easy")).getByRole("button", { name: "Remove gemini-4-hydrogen from Easy tasks" }));
+  await screen.findByText("1 change not saved yet");
+  fireEvent.click(row.getByRole("button", { name: "Replace claude-sonnet-4 with" }));
+  fireEvent.click((await list("Replace claude-sonnet-4 with")).getByRole("option", { name: /^gpt-6-sol/ }));
+
+  // A draft cannot carry it: the service saves a new embedding model only as a replacement.
+  expect(row.getByText("Save or discard your changes first. This replacement saves by itself.")).toBeTruthy();
+  expect((row.getByRole("button", { name: "Replace claude-sonnet-4 everywhere" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(fake.replaced).toEqual([]);
+  expect(fake.drafts.some((draft) => draft.replacements)).toBe(false);
 });
 
 test("a warning shows at the top and at its place, and its button stages the version the service made with the fix", async () => {

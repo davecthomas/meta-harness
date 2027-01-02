@@ -161,6 +161,8 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
     if (!next) setNote("");
   }, []);
   const models = useModelsDraft(aiModels && !!current, original, staged, stageModels, !changes);
+  // Why the page's state could not be read, when it could not: the store reads it again.
+  const modelsError = useData(aiModels ? api.aiModels() : null).error;
   const document = (aiModels ? models?.document : staged) ?? original;
   const count = !current ? 0 : aiModels ? (staged ? (models?.changes.length ?? 0) : 0) : countChanges(original, document);
   const dirty = aiModels ? !!staged : count > 0;
@@ -306,7 +308,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
         </Notice>
       )}
 
-      {aiModels && (models ? <AiModelsView draft={models} profiles={profileNames} replace={swapModels} /> : <Center h={160}><Loader /></Center>)}
+      {aiModels && (models ? <AiModelsView draft={models} profiles={profileNames} replace={swapModels} /> : modelsError ? <ErrorAlert error={modelsError} /> : <Center h={160}><Loader /></Center>)}
       {summary.kind === "profiles" && <ProfilesView staging={staging} skills={skillNames} sandboxServices={asDeployment?.sandbox_services ?? null} />}
       {summary.kind === "skills" && <SkillsView staging={staging} profiles={profileDocs} />}
       {summary.kind === "repos" && <ReposView staging={staging} asDeployment={asDeployment?.repos ?? null} />}

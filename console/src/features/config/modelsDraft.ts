@@ -98,6 +98,8 @@ export interface ModelsDraft {
   // The draft as a save would store it, or the saved version's document while nothing is staged.
   document: Doc;
   original: Doc;
+  // Whether the page holds unsaved changes.
+  staged: boolean;
   // Each change the draft makes, in words. Empty while nothing is staged.
   changes: string[];
   // Whether a change is being checked. A button that changes the draft waits until it is, since the next change
@@ -151,6 +153,7 @@ export function useModelsDraft(on: boolean, original: Doc, staged: Doc | null, s
     saved,
     document,
     original,
+    staged: !!staged,
     changes: shown ? draftChanges(saved, shown.state, original, shown.document) : [],
     busy: busy || (!!staged && !shown),
     checking: !!staged && (read.loading || read.refreshing),

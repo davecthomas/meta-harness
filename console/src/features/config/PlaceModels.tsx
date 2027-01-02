@@ -46,6 +46,8 @@ export function PlaceModels({ place, draft, listed }: { place: ModelPlace; draft
   const set = (next: string[]) => draft.change(withModels(draft.document, place, next));
   const priced = (value: string, older = false): MenuModel => ({ value, listed: listed(value), older });
   const offered = place.choices.map((choice) => priced(choice.name, choice.older));
+  // What the place does not use yet.
+  const more = offered.filter((choice) => !models.includes(choice.value));
   const price = (model: string) => {
     const found = listed(model);
     return found ? modelPrice(found) : "";
@@ -102,7 +104,7 @@ export function PlaceModels({ place, draft, listed }: { place: ModelPlace; draft
         );
       })}
       {!models.length && <Text size="sm" c="dimmed">{none(place)}</Text>}
-      {!draft.readOnly && (
+      {!draft.readOnly && more.length > 0 && (
         <InlineField
           kind="menu"
           label={`Add a model to ${place.name}`}
@@ -110,7 +112,7 @@ export function PlaceModels({ place, draft, listed }: { place: ModelPlace; draft
           readOnly={draft.busy}
           onCommit={(next) => set([...models, next])}
           input={(menu) => (
-            <ModelMenu label={`Add a model to ${place.name}`} models={offered.filter((choice) => !models.includes(choice.value))} empty="Add a model" {...menu} {...opens} />
+            <ModelMenu label={`Add a model to ${place.name}`} models={more} empty="Add a model" {...menu} {...opens} />
           )}
         />
       )}

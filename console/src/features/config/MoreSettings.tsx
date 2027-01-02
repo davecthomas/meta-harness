@@ -6,7 +6,7 @@ import { ActionIconButton } from "../../components/ActionIconButton";
 import { InlineField } from "../../components/InlineField";
 import { Facts, FoldSection, SubTitle } from "../../components/ui";
 import type { ModelPlace } from "./api";
-import { isTier, withProfile, type ModelsDraft } from "./modelsDraft";
+import { withProfile, type ModelsDraft } from "./modelsDraft";
 import { PlaceModels, PlaceNotes, type Listed } from "./PlaceModels";
 import { RemovedRows } from "./RemovedRows";
 import { isChanged, move, setIn, type Path } from "./staging";
@@ -69,7 +69,7 @@ export function MoreSettings({ draft: d, profiles, listed }: {
       label={`Tools and limits of ${place.name}`}
       value={place.profile || null}
       data={withValue(profiles, place.profile ?? "")}
-      empty={isTier(place) ? "As the default tier" : "Pick one"}
+      empty="Pick one"
       changed={place.profile !== (d.saved.places.find((was) => was.at === place.at)?.profile ?? place.profile)}
       readOnly={d.readOnly}
       onCommit={(profile) => (profile ? d.change(withProfile(d.document, place, profile)) : "Pick one from the list.")}
@@ -107,7 +107,7 @@ export function MoreSettings({ draft: d, profiles, listed }: {
                 <PlaceNotes place={classifiers} draft={d} />
               </Stack>
             ) : null,
-            "Before a task runs, the first of these reads it and picks the tier that fits. When Muxxy cannot reach it, the next one tries. When none can, the task runs on the default tier.",
+            "Before a task runs, the first of these reads it and picks the tier that fits. The tier decides which models do the work. When Muxxy cannot reach it, the next one tries, and so on down the list. When none can, the task runs on the default tier.",
           ],
           [
             "Confidence at least",
