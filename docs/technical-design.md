@@ -185,8 +185,8 @@ first versions.
   `offers` and `swapped` (`config/replacements.py`) say what can be replaced and replace it.
 - `GET /v1/config/ai-models` answers all of it for the saved version as one `state`, and
   `POST /v1/config/ai-models/draft` answers the same for a draft and saves nothing. The state holds each place with
-  its models and choices, the problems, the warnings with their fixes, and the offers. Only a sysadmin gets a state:
-  its warnings count the keys other people hold.
+  its models and choices, the problems, the warnings with their fixes, and the offers. A reader who may not
+  change AI models gets it with no warnings, since they count the keys other people hold.
 - No draft changes the model of Search goals, since that model made each goal's kept vector (`Job.replace_only`). A
   replacement changes it and saves as a version of its own, and making an earlier version active can too. The state
   marks the place `replace_only`, so the page gives it no menu. It marks the offer for its model `saves_alone`, so that
@@ -227,8 +227,8 @@ first versions.
 - `POST /v1/config/ai-models/replace` puts the new model in every job, tier and classifier that used the old one
   (`replacements.swapped`), checks it against the latest version under its lock, and `config/store.py` saves one
   version for the whole change. `replacements.replace_all` is the swap of every row that costs the same or less, as
-  one map for one request. A request that asks for a review (`review`) saves nothing when the swap would add a
-  warning: the answer is the swapped draft and its state.
+  one map for one request. A swap that would add a warning saves nothing: the answer is the swapped draft and its
+  state, for the page's review.
 - After a replacement is saved, in the same request (`planner/model_swaps.py`), each person's own pick of a replaced
   model becomes the new one (`planner/settings.py` `move_picks`), and `user_settings_changed` names that person as
   its owner so their open Settings page shows it. Each person with a goal underway that started a run on a replaced
@@ -3819,6 +3819,9 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   | For a change, the person has spoken since the last one was asked or made: the gateway's `user_speech_ended`, or a `text` frame | Is answered as an error, so words a tool returned set off no second change |
   | The goal or the task it is about is found as every tool finds one | Is answered with `which`, `tell` or an error, and nothing runs |
   | Each input is one the entry takes, and its value fits the input's kind, such as an amount above zero | Is answered with `tell` or an error, and Muxxy asks for it |
+
+  An answer over 6,000 characters is cut. The AI models page's state is longer, so Muxxy gets a short form of it
+  (`ai_models.told`): each place with its models, and each model that can be replaced.
 
   A change comes back to the model as a question (`ask`), and the console shows the same question (the `ask` frame:
   what will happen, what it is given, and the title of what it is about). A change its route marks `at_once`, such as

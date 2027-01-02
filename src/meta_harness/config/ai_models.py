@@ -829,6 +829,16 @@ def state(
     }
 
 
+def told(state: dict[str, Any]) -> dict[str, Any]:
+    """What Muxxy is given to say of a version's state, which is too long to say whole (planner/talk_actions.py):
+    the models of each place in order, and each model that can be replaced, with the one that takes its place and when
+    its provider takes it away."""
+    return {
+        "models": {place["name"]: [display.model_name(m) for m in place["models"]] for place in state["places"]},
+        "offers": [{key: row[key] for key in ("model", "to", "standing", "sunset_date")} for row in state["offers"]],
+    }
+
+
 def overlay(kind: str, document: dict[str, Any], models: dict[str, Any]) -> dict[str, Any]:
     """A kind's document with every model taken from the models document: what a service reads. A job with
     no model leaves the kind's own setting as it is, so a service's default still applies."""
@@ -906,32 +916,3 @@ def with_model(job: str, settings: dict[str, Any]) -> dict[str, Any]:
         return settings
     engine, _, model = (models[0] if models else "none").partition(":")
     return {**settings, "engine": engine, "model": model}
-
-
-def page(current: catalog.Catalog | None) -> dict[str, Any]:
-    """Each job and its kind of work, with the model lists the console page shown before this release reads. It
-    stays for a page opened before the deploy, and a later pull request removes it: the page now draws `state`."""
-    by_kind = {
-        kind: sorted(name for name in current.known(kind) if current.models[name].available) if current else []
-        for kind in REQUIRED
-    }
-    return {
-        "jobs": [
-            {
-                "key": j.key,
-                "name": j.name,
-                "does": j.does,
-                "tool": j.tool,
-                "fallback": j.fallback,
-                "optional": j.optional,
-                "many": j.many,
-                "catalog": j.catalog,
-                "known": by_kind[j.catalog],
-            }
-            for j in JOBS
-        ],
-        "known": sorted({name for names in by_kind.values() for name in names}),
-        "router_known": {"classifiers": by_kind["classification"], "tiers": by_kind["completions"]},
-        # The embedding model in use when the document names none: the deployment's file's.
-        "embedding": str(((planner_file().get("planning") or {}).get("similar_goals") or {}).get("model") or ""),
-    }

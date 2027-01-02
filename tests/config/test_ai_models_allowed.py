@@ -269,7 +269,7 @@ def test_a_new_text_model_with_no_limit_of_its_own_can_code(model_catalog: catal
     document["router"]["tiers"][0]["models"].append(f"harness:pi-lean/{name}")
 
     assert ai_models.check(document, OTHERS) == []
-    assert name in ai_models.page(model_catalog)["router_known"]["tiers"]
+    assert name in {row["name"] for row in ai_models.choices("completions", model_catalog)}
 
 
 @pytest.mark.parametrize("blank", ["", "  "])
@@ -310,7 +310,7 @@ def test_a_completion_model_in_the_embedding_jobs_list_is_refused():
 def test_talking_takes_one_speech_model_and_no_other_kind():
     current = catalog.current()
     assert current is not None
-    spoken = sorted(current.known("speech"))
+    spoken = sorted(name for name, model in current.models.items() if "speech" in model.kinds)
     document = made()
     document["jobs"]["talk"] = {"models": spoken[:1]}
     assert ai_models.check(document, OTHERS) == []
@@ -326,7 +326,8 @@ def test_talking_takes_one_speech_model_and_no_other_kind():
 
 
 def test_the_page_tells_which_models_fit_each_job(model_catalog: catalog.Catalog) -> None:
-    jobs = {j["key"]: set(j["known"]) for j in ai_models.page(model_catalog)["jobs"]}
+    places = ai_models.state(made(), OTHERS, model_catalog, {})["places"]
+    jobs = {p["at"].removeprefix("job:"): {row["name"] for row in p["choices"]} for p in places}
 
     assert "openai:text-embedding-3-small" in jobs["similar_goals"]
     assert "openai:text-embedding-3-small" not in jobs["plan"]

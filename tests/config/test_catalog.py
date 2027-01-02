@@ -82,12 +82,14 @@ def test_replacements_show_each_models_own_description_and_optional_page(
     )
 
     document = {"jobs": {"talk": {"models": ["openai-realtime:gpt-realtime-2"]}}}
-    (row,) = replacements.to_replace(document, catalog.parse(answer))
-    assert row["model"]["description"] == "Voice chat."
-    assert row["model"]["description_url"] is None
-    (choice,) = row["choices"]
-    assert choice["description"] == "Voice chat with tools."
-    assert choice["description_url"] == "https://example.org/voice"
+    current = catalog.parse(answer)
+    (offer,) = replacements.offers(document, current)
+    model = offer.uses[0].model
+    assert model.description == "Voice chat."
+    assert model.description_url is None
+    newer = current.models[offer.swap[model.name]]
+    assert newer.description == "Voice chat with tools."
+    assert newer.description_url == "https://example.org/voice"
 
 
 @pytest.mark.parametrize("description", [None, "  \n", {"text": "unexpected"}])
@@ -135,8 +137,9 @@ def test_withdrawal_of_all_voice_models_is_still_a_complete_answer(answer):
         if entry["model"].startswith("gpt-realtime"):
             entry["status"] = "retired"
     kept = catalog.parse(answer)
-    assert kept.known("speech") == {"openai-realtime:gpt-realtime-2", "openai-realtime:gpt-realtime-2.1"}
-    assert not any(kept.models[m].selectable for m in kept.known("speech"))
+    speech = {name: model for name, model in kept.models.items() if "speech" in model.kinds}
+    assert set(speech) == {"openai-realtime:gpt-realtime-2", "openai-realtime:gpt-realtime-2.1"}
+    assert not any(model.selectable for model in speech.values())
 
 
 @pytest.mark.parametrize(("day", "expected"), [(21, "deprecated"), (22, "deprecated"), (23, "overdue")])

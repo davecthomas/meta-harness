@@ -18,9 +18,6 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from ai_api_unified.routing.router_config import AIRouterClassifierConfig
-from pydantic import BaseModel, ValidationError
-
 from meta_harness import inbound
 from meta_harness.config import ai_models, catalog, kinds
 from meta_harness.config.catalog import STANDINGS, Catalog, Model
@@ -297,7 +294,7 @@ def replace(
         if not current:
             reasons.append(f"{old}: {WAIT_FOR_CATALOG}")
         elif not use:
-            reasons.append(f"{old}: This model no longer appears in Models to replace. Reload the page.")
+            reasons.append(f"{old}: This model is no longer in the list of models to replace. Reload the page.")
         elif new is None:
             uses = ", ".join(_in_words(place) for place in use.places)
             reasons.append(f"{old}: Still in use by {uses}. Pick a replacement.")
@@ -307,95 +304,3 @@ def replace(
         raise inbound.Refused(reasons)
     swaps = {old: new for old, new in replacements.items() if new}
     return swapped(document, swaps), " ".join(f"Replaced {old} with {new}." for old, new in swaps.items())
-
-
-# What follows stays for a console page opened before the deploy that took Allowed models off it. That page reads
-# `to_replace` and calls the preview route. A later pull request removes all of it.
-
-
-def to_replace(document: dict[str, Any], current: Catalog | None) -> list[dict[str, Any]]:
-    """The models in use that are going away, each with its choices, as the earlier page's Models to replace reads
-    them: one row for each engine's name."""
-    if current is None:
-        return []
-    going = [use for offer in offers(document, current) for use in offer.uses if use.model.standing in STANDINGS]
-    return [
-        {
-            "model": use.model.served(),
-            "used_by": [_in_words(place) for place in use.places],
-            "choices": [current.models[name].served() for name in _picks(use, current)],
-        }
-        for use in sorted(going, key=lambda use: _urgency(use.model))
-    ]
-
-
-class _Models(BaseModel, extra="allow"):
-    models: list[str]
-
-
-class _Tier(_Models):
-    name: str
-
-
-class _Classifier(BaseModel, extra="allow"):
-    engine: str | None = None
-    model: str | None = None
-
-
-class _Chain(_Classifier):
-    fallbacks: list[_Classifier] = []
-
-
-class _Router(BaseModel, extra="allow"):
-    tiers: list[_Tier]
-    classifier: _Chain | None = None
-
-
-class Draft(BaseModel, extra="allow"):
-    """Check only what a swap reads. Keep other fields, even while the admin is editing them."""
-
-    allowed: list[str] = []
-    jobs: dict[str, _Models]
-    router: _Router
-
-
-def _classifies(changed: dict[str, Any]) -> bool:
-    """Whether the worker can still build the classifiers after a swap merged two of them."""
-    try:
-        classifier = AIRouterClassifierConfig.model_validate(changed["router"]["classifier"])
-    except ValidationError:
-        return False
-    return not kinds.check_classifiers(classifier)
-
-
-def preview(draft: Draft, model: str, replacement: str | None, current: Catalog | None) -> dict[str, Any]:
-    """For the earlier page: the models that can take one model's place in a draft, or the draft with one of them
-    swapped in. It saves nothing."""
-    if current is None:
-        raise inbound.Refused([WAIT_FOR_CATALOG])
-    # The usage index relies on distinct tier names and the known jobs' kinds of work.
-    if len({tier.name for tier in draft.router.tiers}) != len(draft.router.tiers):
-        raise inbound.Refused(["Give each tier a different name before replacing a model."])
-    if draft.jobs.keys() - ai_models.BY_KEY.keys():
-        raise inbound.Refused(["Remove unknown jobs from the draft before replacing a model."])
-    document = draft.model_dump(exclude_unset=True)
-    places = _in_use(document).get(model)
-    if not places:
-        raise inbound.Refused(["Pick an allowed model that a job, tier or classifier uses."])
-    required = {place.kind for place in places}
-    if "embedding" in required:
-        raise inbound.Refused([ai_models.EMBEDDING_CHANGE])
-    fit = {}
-    for choice in current.models.values():
-        if choice.name == model or _problem(choice, required):
-            continue
-        changed = swapped(document, {model: choice.name})
-        if "classification" not in required or _classifies(changed):
-            fit[choice.name] = changed
-    if replacement is None:
-        return {"choices": sorted(fit)}
-    if replacement not in fit:
-        raise inbound.Refused(["This model no longer fits. Open the list again and pick another model."])
-    # That page draws Allowed models from the draft, so its list follows the swap.
-    kept = [replacement if name == model else name for name in draft.allowed]
-    return {"document": {**fit[replacement], "allowed": list(dict.fromkeys([*kept, *fit[replacement]["allowed"]]))}}

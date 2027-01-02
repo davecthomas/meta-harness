@@ -5,11 +5,13 @@ say, and the checks `do` shares with it refuse as they always did."""
 
 import asyncio
 import json
+from dataclasses import replace
 
 import pytest
 
 from meta_harness import ai, remote
 from meta_harness import work as works
+from meta_harness.config import ai_models, catalog
 from meta_harness.health import decisions, selection
 from meta_harness.planner import talk_actions, talk_catalog, talk_tools
 
@@ -119,6 +121,27 @@ def test_a_whole_answer_over_the_limit_is_cut_and_marked():
 
 def test_a_short_answer_is_not_marked_cut():
     assert _ask(_session(Service({"a": 1}), GOALS), id="GET /v1/goals")[0] == {"a": 1}
+
+
+def test_the_model_of_every_job_and_each_one_to_replace_are_told_whole(model_catalog: catalog.Catalog):
+    """The AI models page's state is over the limit, and the cut would leave out half the jobs and every offer."""
+    old, voice = "claude:claude-haiku-4-5", "openai-realtime:gpt-realtime-2.1"
+    for name in (old, voice):
+        model_catalog.models[name] = replace(model_catalog.models[name], status="deprecated", sunset_date="2999-01-01")
+    state = ai_models.state(ai_models.seed(), {}, model_catalog, {})
+    assert len(state["places"]) > talk_tools.MOST and len(json.dumps(state)) > talk_actions.ANSWER_MOST
+    entry = {**GOALS, "id": "GET /v1/config/ai-models", "path": "/v1/config/ai-models", "takes": {}}
+
+    result, failed, _ = _ask(_session(Service({"version": 3, "state": state}), entry), id=entry["id"])
+
+    assert not failed and "cut" not in result
+    assert list(result["models"]) == [place["name"] for place in state["places"]]
+    assert result["models"]["Plan a goal"] == ["claude-opus-5-5", "gpt-6-sol"]
+    going = [row for row in result["offers"] if row["standing"]]
+    assert going == [
+        {"model": "claude-haiku-4-5", "to": "claude-haiku-5-5", "standing": "deprecated", "sunset_date": "2999-01-01"},
+        {"model": "gpt-realtime-2.1", "to": None, "standing": "deprecated", "sunset_date": "2999-01-01"},
+    ]
 
 
 def test_an_id_find_did_not_return_is_refused_and_nothing_is_called():

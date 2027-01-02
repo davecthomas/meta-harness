@@ -11,11 +11,13 @@ import pytest
 from meta_harness import inbound
 from meta_harness.config import ai_models
 from meta_harness.config.catalog import Catalog
-from meta_harness.config.replacements import Draft, offers, preview, replace, replace_all, swapped, to_replace, usage
+from meta_harness.config.replacements import offers, replace, replace_all, swapped, usage
 
 OLD = "claude:claude-opus-4-5"
 NEW = "claude:claude-opus-5-5"
 NEWEST = "claude:claude-opus-5-6"
+# With a date in its name it gets no newer version, so once it is going away its row lists what may take its place.
+DATED = "claude:claude-opus-4-5-20251101"
 RETIRED = "claude:claude-opus-4-1"
 GEMINI = "google-gemini:gemini-2.5-pro"
 FLASH = "google-gemini:gemini-3.8-flash"
@@ -167,12 +169,6 @@ def test_models_going_away_come_first_by_need_then_date_each_with_its_standing(m
         ("claude-opus-5-5", None),
     ]
     assert rows[1]["sunset_date"] == "2000-01-01"
-    # The earlier page's rows are the same ones, by each engine's name.
-    old_rows = to_replace(document, model_catalog)
-    assert [row["model"]["name"] for row in old_rows] == [RETIRED, GEMINI, OLD, VOICE]
-    assert old_rows[1]["model"]["status"] == "deprecated", "a passed date does not change the provider's status"
-    assert old_rows[2]["choices"][0] == models[NEW].served()
-    assert old_rows[3]["choices"] == [models["openai-realtime:gpt-realtime-2.1"].served()]
 
 
 def test_a_model_going_away_with_no_newer_version_is_picked_from_what_fits_every_use(model_catalog: Catalog) -> None:
@@ -249,16 +245,14 @@ def test_the_swap_changes_every_job_tier_and_classifier_and_keeps_the_first_of_a
 
 
 def test_a_classifier_can_switch_engines_but_needs_an_active_named_model(model_catalog: Catalog) -> None:
-    document = {
-        "jobs": {},
-        "router": {"tiers": [], "classifier": {"engine": "claude", "model": "claude-opus-4-5", "timeout_seconds": 3}},
-    }
-    (row,) = to_replace(document, model_catalog)
-    choices = {m["name"] for m in row["choices"]}
-    assert "openai-decisions:gpt-6-luna" in choices
-    assert choices.isdisjoint({"openai-decisions", "openai:gpt-6-sol"})
+    model_catalog.models[DATED] = changed_model(model_catalog.models[DATED], status="deprecated")
+    dated = {"engine": "claude", "model": "claude-opus-4-5-20251101", "timeout_seconds": 3}
+    document = {"jobs": {}, "router": {"tiers": [], "classifier": dated}}
+    (row,) = [offer.served() for offer in offers(document, model_catalog)]
+    assert "openai-decisions:gpt-6-luna" in row["choices"]
+    assert set(row["choices"]).isdisjoint({"openai-decisions", "openai:gpt-6-sol"})
 
-    changed, _ = replace(document, {OLD: "openai-decisions:gpt-6-luna"}, model_catalog)
+    changed, _ = replace(document, {DATED: "openai-decisions:gpt-6-luna"}, model_catalog)
 
     assert changed["router"]["classifier"] == {
         "engine": "openai-decisions",
@@ -267,8 +261,8 @@ def test_a_classifier_can_switch_engines_but_needs_an_active_named_model(model_c
     }
     for choice in ("openai-decisions", "openai:gpt-6-sol"):
         with pytest.raises(inbound.Refused) as err:
-            replace(document, {OLD: choice}, model_catalog)
-        assert err.value.reasons[0].startswith(f"{OLD}:")
+            replace(document, {DATED: choice}, model_catalog)
+        assert err.value.reasons[0].startswith(f"{DATED}:")
 
 
 def test_the_inherited_embedding_model_is_in_use_and_the_swap_becomes_the_jobs_only_model(
@@ -278,9 +272,8 @@ def test_the_inherited_embedding_model_is_in_use_and_the_swap_becomes_the_jobs_o
     document = ai_models.upgraded(
         {"jobs": {"similar_goals": {"models": []}}}, planning={"similar_goals": {"model": EMBED}}
     )
-    row = next(row for row in to_replace(document, model_catalog) if row["model"]["name"] == EMBED)
-    assert row["used_by"] == ["Search goals", "Match what a person asks for"]
     (served,) = [offer.served() for offer in offers(document, model_catalog) if offer.uses[0].model.name == EMBED]
+    assert [place["name"] for place in served["used_by"]] == ["Search goals", "Match what a person asks for"]
     assert served["to"] is None and "openai:text-embedding-3-large" in served["choices"]
 
     changed, _ = replace(document, {EMBED: "openai:text-embedding-3-large"}, model_catalog)
@@ -309,16 +302,17 @@ def test_an_offer_says_its_replacement_saves_alone_only_when_search_goals_uses_t
     assert row["saves_alone"] is alone
 
 
-@pytest.mark.parametrize("choice", [OLD, RETIRED, "missing:model", EMBED, "openai-decisions:gpt-6-luna", ""])
+@pytest.mark.parametrize("choice", [DATED, RETIRED, "missing:model", EMBED, "openai-decisions:gpt-6-luna", ""])
 def test_a_choice_that_cannot_do_the_work_cannot_be_saved(model_catalog: Catalog, choice: str) -> None:
-    document = {"jobs": {"report": {"models": [OLD]}}}
-    (row,) = to_replace(document, model_catalog)
-    assert choice not in {m["name"] for m in row["choices"]}
+    model_catalog.models[DATED] = changed_model(model_catalog.models[DATED], status="deprecated")
+    document = {"jobs": {"report": {"models": [DATED]}}}
+    (row,) = [offer.served() for offer in offers(document, model_catalog)]
+    assert NEW in row["choices"] and choice not in row["choices"]
 
     with pytest.raises(inbound.Refused) as err:
-        replace(document, {OLD: choice}, model_catalog)
+        replace(document, {DATED: choice}, model_catalog)
 
-    assert err.value.reasons[0].startswith(f"{OLD}:")
+    assert err.value.reasons[0].startswith(f"{DATED}:")
 
 
 def test_stale_choices_refuse_the_whole_edit_and_name_each_bad_row(model_catalog: Catalog) -> None:
@@ -333,7 +327,7 @@ def test_stale_choices_refuse_the_whole_edit_and_name_each_bad_row(model_catalog
 
     assert active == before
     gone, in_use = err.value.reasons
-    assert gone.startswith(f"{OLD}:") and "no longer appears" in gone
+    assert gone.startswith(f"{OLD}:") and "no longer in the list of models to replace" in gone
     assert in_use.startswith(f"{RETIRED}:") and "Report on work" in in_use
 
 
@@ -352,15 +346,12 @@ def test_a_missing_key_blocks_a_replacement_but_not_a_swap_away_from_that_provid
     model_catalog: Catalog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     document = {"jobs": {"report": {"models": [OLD]}}, "router": {"tiers": []}}
-    draft = Draft.model_validate(document)
-    assert NEW in preview(draft, OLD, None, model_catalog)["choices"]
+    (row,) = [offer.served() for offer in offers(document, model_catalog)]
+    assert row["swap"] == {OLD: NEW}
     monkeypatch.delenv("ANTHROPIC_API_KEY")
 
-    (row,) = to_replace(document, model_catalog)
-    assert NEW not in {m["name"] for m in row["choices"]} and FLASH in {m["name"] for m in row["choices"]}
-    assert NEW not in preview(draft, OLD, None, model_catalog)["choices"]
-    with pytest.raises(inbound.Refused):
-        preview(draft, OLD, NEW, model_catalog)
+    (row,) = [offer.served() for offer in offers(document, model_catalog)]
+    assert row["swap"] == {} and NEW not in row["choices"] and FLASH in row["choices"]
     with pytest.raises(inbound.Refused):
         replace(document, {OLD: NEW}, model_catalog)
     assert replace(document, {OLD: FLASH}, model_catalog)[0]["jobs"]["report"]["models"] == [FLASH]
@@ -372,8 +363,8 @@ def test_rows_left_out_stay_as_they_were(model_catalog: Catalog) -> None:
     changed, _ = replace(document, {OLD: NEWEST}, model_catalog)
 
     assert changed["jobs"] == {"report": {"models": [NEWEST]}, "talk": {"models": [VOICE]}}
-    (remaining,) = to_replace(changed, model_catalog)
-    assert remaining["model"]["name"] == VOICE
+    (remaining,) = [offer.served() for offer in offers(changed, model_catalog)]
+    assert remaining["names"] == [VOICE]
 
 
 def test_an_empty_selection_cannot_make_a_new_version(model_catalog: Catalog) -> None:
@@ -391,53 +382,19 @@ def test_a_model_with_no_row_cannot_be_replaced(model_catalog: Catalog, old: str
 
 def test_no_catalog_means_no_rows_or_edits() -> None:
     document = {"jobs": {"report": {"models": [OLD]}}}
-    assert offers(document, None) == [] and to_replace(document, None) == []
+    assert offers(document, None) == []
     with pytest.raises(inbound.Refused) as err:
         replace(document, {OLD: NEW}, None)
     assert err.value.reasons[0].startswith(f"{OLD}:")
 
 
-def test_preview_uses_the_draft_for_every_assignment_and_keeps_the_first_timeout(model_catalog: Catalog) -> None:
-    draft = Draft.model_validate(
-        {
-            "allowed": [NEW, NEWEST, "claude:claude-sonnet-5-5"],
-            "jobs": {
-                "plan": {"models": [NEW, NEWEST], "profile": "pi-plan"},
-                "pr_review": {"models": ["claude:claude-sonnet-5-5"]},
-            },
-            "router": {
-                "tiers": [{"name": "easy", "models": [f"harness:p/{NEW}", f"harness:p/{NEWEST}"]}],
-                "classifier": {
-                    "engine": "claude",
-                    "model": "claude-opus-5-5",
-                    "timeout_seconds": 3,
-                    "fallbacks": [{"engine": "claude", "model": "claude-opus-5-6"}],
-                },
-            },
-        }
-    )
-    assert NEWEST in preview(draft, NEW, None, model_catalog)["choices"]
-    changed = preview(draft, NEW, NEWEST, model_catalog)["document"]
-    # The earlier page draws Allowed models from the draft, so its list follows the swap.
-    assert changed["allowed"] == [NEWEST, "claude:claude-sonnet-5-5"]
-    assert changed["jobs"]["plan"] == {"models": [NEWEST], "profile": "pi-plan"}
-    assert changed["router"]["tiers"][0]["models"] == [f"harness:p/{NEWEST}"]
-    assert changed["router"]["classifier"] == {
-        "engine": "claude",
-        "model": "claude-opus-5-6",
-        "timeout_seconds": 3,
-        "fallbacks": [],
+def test_the_swap_leaves_unfinished_edits_as_they_are() -> None:
+    draft = {
+        "jobs": {"plan": {"models": [OLD]}, "report": {"models": [NEW, NEW]}},
+        "router": {"tiers": [], "classifier": {"instructions": OLD}},
     }
 
+    changed = swapped(draft, {OLD: FLASH})
 
-def test_preview_preserves_unfinished_edits(model_catalog: Catalog) -> None:
-    draft = Draft.model_validate(
-        {
-            "jobs": {"plan": {"models": [OLD]}, "report": {"models": [NEW, NEW]}},
-            "router": {"tiers": [], "classifier": {"instructions": OLD}},
-        }
-    )
-    assert FLASH in preview(draft, OLD, None, model_catalog)["choices"]
-    changed = preview(draft, OLD, FLASH, model_catalog)["document"]
-    assert changed["jobs"]["report"]["models"] == [NEW, NEW]
+    assert changed["jobs"] == {"plan": {"models": [FLASH]}, "report": {"models": [NEW, NEW]}}
     assert changed["router"]["classifier"] == {"instructions": OLD}

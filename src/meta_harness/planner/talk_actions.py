@@ -30,6 +30,7 @@ from pydantic import ValidationError
 from meta_harness import errors, goal_repos, passes, remote
 from meta_harness import said as plain_words
 from meta_harness import work as works
+from meta_harness.config import ai_models
 from meta_harness.health import selection
 from meta_harness.planner import goal_types, talk_catalog, talk_form, talk_page, talk_tools, talk_yes
 from meta_harness.planner import watch as watching
@@ -89,6 +90,8 @@ def words(value: Any, most: int = WORDS_MOST) -> str | None:
 DRAFT_PATH = "/v1/goals/draft-from-spec"
 # The route that creates a goal.
 GOAL_PATH = "/v1/goals"
+# The route of the AI models page's state, which is said in its short form (ai_models.told).
+MODELS_PATH = "/v1/config/ai-models"
 # New goal's address in the console, which opens when the person can fix why a goal they asked for was not created.
 NEW_GOAL_PAGE = "/goals/new"
 NO_BUDGET = "A watch needs a budget. Ask the person how much it may spend, in dollars, then call again with it."
@@ -798,7 +801,7 @@ async def _ask(
         return {"error": NOT_READ}, True
     except remote.Refused as err:
         return _refuse(took, _reason(err), _reason(err))
-    made = fit(answer)
+    made = fit(ai_models.told(answer["state"]) if entry.get("path") == MODELS_PATH else answer)
     if entry.get("path") == DRAFT_PATH and isinstance(answer, dict) and isinstance(answer.get("statement"), str):
         # The drafted statement goes to the model whole, and `do` keeps it whole when it is given back.
         whole = plain_words.capped(answer["statement"], DRAFT_MOST)
