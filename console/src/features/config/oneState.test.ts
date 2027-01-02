@@ -40,7 +40,8 @@ const BY_WORDS = /\.reasons\(|\breasonTarget\(|\b(reason|says|said)\.(startsWith
 const byWords = (text: string) => BY_WORDS.test(code(text));
 
 // The Configuration views that still place a refused save's reasons by their words, with the two files that do it for
-// them. This list never grows: a new view takes each problem with its place from its service, as AI models does.
+// them (ConfigPage.tsx and staging.ts). This list never grows: a new view takes each problem with its place from its
+// service, as AI models does.
 const PLACES_BY_WORDS = [
   "features/config/AdvancedView.tsx",
   "features/config/ConfigPage.tsx",
